@@ -29,7 +29,7 @@ import { clipPricesToday, showsClipPrices } from './price-list.js';
 import { narrationTime, speechKeys } from './voice.js';
 import { createFootageProject, fileHash, footageWords, footagePassages, pictureSeconds, takeLabel, readTakes, takeEdges, FOOTAGE_FILE } from './footage.js';
 import { buildTimeline, estimateLength, estimateLine, targetNotes } from './timeline.js';
-import { estimatedChapterHints } from './chapters.js';
+import { estimatedChapterHints, youtubeFrame } from './chapters.js';
 import { formatSet, setSetting } from './set.js';
 import { findEnv } from './env.js';
 import { formatPackage, packageOverrides, packageVideo } from './package.js';
@@ -445,7 +445,7 @@ export async function main(argv) {
         notice(watermark);
         const r = await render(project, { log, draft: !!flags.draft, transparent: !!flags.transparent, from: num(flags.from, 'from'), to: num(flags.to, 'to'), workers: num(flags.workers, 'workers'), scale: num(flags.scale, 'scale'), out: textFlag(flags, 'out'), format: textFlag(flags, 'format') });
         // Chapters come from the scenes that name one; say so, rather than leave a file out without a word.
-        const noChapters = !r.chapters && flags.from === undefined && flags.to === undefined
+        const noChapters = !r.chapters && flags.from === undefined && flags.to === undefined && youtubeFrame(project.config)
           ? '\nno chapters: no scene names one. A scene with chapter="Title" in its braces starts one ("explainroo docs writing")' : '';
         print([r.out, r.subtitles?.srt, r.subtitles?.vtt, r.chapters, r.cover].filter(Boolean).map((f) => path.relative(process.cwd(), f) || f).join('\n') + noChapters, { ...r, watermark });
         return 0;

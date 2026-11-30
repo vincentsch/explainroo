@@ -1028,11 +1028,13 @@ export class Engine {
     const { W, H } = this;
     const margin = Math.round(Math.min(W, H) * 0.035);
     const minSize = Math.round(Math.min(W, H) * 0.022);
-    // In a tall or square frame, which people watch on a phone, text below the
-    // 40 pixels that labels need at 1080p gets a hint. Wide videos use smaller
-    // text on purpose, for notes and headings.
+    // Text below the 40 pixels that labels need at 1080p gets a hint: in a tall
+    // or square frame, which people watch on a phone, and in a wide one too,
+    // which a phone held upright shows at about a fifth of its size. Chart
+    // labels in a wide video are left out: a chart has many, on purpose small.
     const scale1080 = Math.min(W, H) / 1080;
-    const readable = H >= W ? Math.round(40 * scale1080) : 0;
+    const readable = Math.round(40 * scale1080);
+    const wide = W > H;
     const uiMinSize = Math.round(Math.min(W, H) * 0.015);
     // Where content may go: the frame, its margin, the content area of a
     // platform size and the caption band.
@@ -1312,7 +1314,9 @@ export class Engine {
         // camera shows it at its widest once it has arrived, once per video for
         // a label that comes back in later scenes. App screens and code use
         // smaller text on purpose.
-        else if (calm && (!calm.tx.ui || calm.tx.badge) && !calm.tx.block && Math.round(calm.tx.size) < readable) once(`smallish:${text}`, () => add('hint', sc.id, calm.t, `"${short(text)}" shows ${Math.round(calm.tx.size)}px tall at ${calm.t.toFixed(1)}s, small on a phone, where labels read best at ${Math.round(40 * scale1080)} to ${Math.round(56 * scale1080)}px; make it bigger, or give the picture more of the frame`));
+        else if (calm && (!calm.tx.ui || calm.tx.badge) && !calm.tx.block && !(wide && calm.tx.chart) && Math.round(calm.tx.size) < readable) once(`smallish:${text}`, () => add('hint', sc.id, calm.t, wide
+          ? `"${short(text)}" shows ${Math.round(calm.tx.size)}px tall at ${calm.t.toFixed(1)}s, small on a phone, which shows a wide video at about a fifth of its size; labels read best at ${Math.round(52 * scale1080)} to ${Math.round(64 * scale1080)}px. Make it bigger, or bring the camera closer`
+          : `"${short(text)}" shows ${Math.round(calm.tx.size)}px tall at ${calm.t.toFixed(1)}s, small on a phone, where labels read best at ${Math.round(40 * scale1080)} to ${Math.round(56 * scale1080)}px; make it bigger, or give the picture more of the frame`));
         const message = viewWidth !== null && play ? playbackTextIssue(play.tx, W, H, viewWidth) : null;
         if (message) once(`playback:${sc.id}:${text}`, () => add('warn', sc.id, play.t, message));
       }
