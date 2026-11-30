@@ -28,6 +28,7 @@ https://github.com/user-attachments/assets/6dd5dc32-c975-4e0e-8cd4-2ef3ccc11e61
 
 ## News
 
+- **Dec 2026**: explainroo 0.11 makes ordinary explainers read on a phone: the docs give your agent sizes for a phone, `check` points out small text and lines through words, and `sheet` asks whether every label reads at the size a phone shows it.
 - **Dec 2026**: explainroo 0.10 makes one video from several clips: `init --footage` takes all your takes, and your agent keeps the best try of each line, cuts between them so the jump doesn't show, and lays your other clips over your voice as B-roll. Clips show their true colors, also HDR video from a phone.
 - **Nov 28, 2026**: explainroo 0.9 cuts shorts from your long recording: pick a stretch, and a short of it is ready in seconds, with its pauses cut and nothing heard again. `words --recording` lists the whole talk to pick from, long recordings stay quick, and transparent video keeps its colors in your editor.
 - **Nov 28, 2026**: explainroo 0.8 makes a finished video from your own recording. `init --footage talk.mp4` turns it into a project whose scenes are spans of what you said. Your agent cuts and reorders them and puts graphics on your words, and picture and sound stay in sync across every cut, also in a tall version for Shorts.
