@@ -242,14 +242,22 @@ export function readTakes(workingCopy, sha256 = null) {
   } catch {
     return null;
   }
-  if (!Array.isArray(kept.takes) || kept.takes.length < 2) return null;
+  if (!Array.isArray(kept.takes) || !kept.takes.length) return null;
   if (sha256 && kept.sha256 !== sha256) return null;
-  return kept.takes;
+  return kept.takes.map((t) => ({ ...t, ...(kept.fps ? { fps: kept.fps } : {}) }));
 }
 
-// Where one take ends and the next starts, in seconds of the working copy.
+// Where one take ends and the next starts, in seconds of the working copy,
+// to the millisecond as they are kept. A word belongs to the take it starts in,
+// compared at that same millisecond (`inTake`).
 export function takeEdges(takes) {
   return (takes ?? []).slice(1).map((t) => t.from);
+}
+export const inTake = (t, from, to) => t >= from - 0.0005 && t < to - 0.0005;
+
+// The sample of the working copy's sound where each take starts, on its frame grid.
+export function takeSamples(takes) {
+  return (takes ?? []).slice(1).map((t) => (t.fps ? Math.round((Math.round(t.from * t.fps) * FOOTAGE_RATE) / t.fps) : Math.round(t.from * FOOTAGE_RATE)));
 }
 
 // The SHA-256 of a file. With `cache`, a small JSON file that keeps it by the
@@ -336,14 +344,15 @@ export async function footageWords(file, sha256, language, { log = () => {}, tra
       // lose its times: every word gets one time past its end. With two
       // seconds of silence before it, the speech model keeps time; a word it
       // then hears in the silence is the end of one cut off before the piece.
+      // Only for takes; a recording of one take is heard as before.
       let lead = 0;
-      if (heard.words.some((w) => w.start > b - a + 0.05)) {
+      if (edges.length && heard.words.length && heard.words.every((w) => w.start > b - a + 0.05)) {
         lead = 2;
         const padded = new Float32Array(piece.length + lead * 16000);
         padded.set(piece, lead * 16000);
         heard = await transcribe(padded, { log, language });
       }
-      const at = (t) => round(Math.min(b, a + Math.max(0, t - lead)));
+      const at = (t) => round(edges.length ? Math.min(b, a + Math.max(0, t - lead)) : a + t);
       const got = speechOnly(heard.words).filter((w) => w.start >= lead - 0.1)
         .map((w, k) => ({ text: w.text.replace(/\s+/g, ' '), start: at(w.start), end: at(Math.max(w.start, w.end)), ...(k ? {} : { first: true }) }));
       if (depth < 2 && b - a > 8 && collapsed(got)) {
@@ -426,7 +435,7 @@ function inOrder(words) {
 // or any far too long, takes the time its letters take to say, counted back
 // from its end. A start that had to be guessed is marked estimated, so a cut
 // is never planned on it.
-export function plausibleTimes(words) {
+export function plausibleTimes(words, end = Infinity) {
   const out = words.map((w) => ({ ...w }));
   const letters = (w) => Math.max(1, (w.text.match(/[\p{L}\p{N}]/gu) ?? []).length);
   const keep = inOrder(out);
@@ -436,7 +445,7 @@ export function plausibleTimes(words) {
     while (j < out.length && !keep[j]) j++;
     const first = i > 0 ? i - 1 : i;
     const before = first < i ? out[first].start : null;
-    const to = j < out.length ? out[j].start : Math.max(before ?? 0, ...out.slice(i, j).map((w) => w.end)) + 0.3 * (j - i);
+    const to = j < out.length ? out[j].start : Math.min(end, Math.max(before ?? 0, ...out.slice(i, j).map((w) => w.end)) + 0.3 * (j - i));
     const from = before === null ? Math.max(0, to - 0.3 * (j - i)) : Math.min(before, to);
     const group = out.slice(first, j);
     const total = group.reduce((n, w) => n + letters(w), 0);
@@ -470,8 +479,9 @@ function withPlausibleTimes(heard, edges = []) {
 export function repairedWords(words, edges = []) {
   if (!edges.length) return plausibleTimes(speechOnly(words));
   const bounds = [0, ...edges, Infinity];
-  return bounds.slice(1).flatMap((b, k) => plausibleTimes(speechOnly(words.filter((w) => w.start >= bounds[k] && w.start < b)))
-    .map((w) => ({ ...w, start: Math.max(w.start, bounds[k]), end: Math.min(w.end, b) })));
+  // Times guessed for words out of order stay inside the take, before its end.
+  return bounds.slice(1).flatMap((b, k) => plausibleTimes(speechOnly(words.filter((w) => inTake(w.start, bounds[k], b))), b - 0.001)
+    .map((w) => ({ ...w, start: Math.min(Math.max(w.start, bounds[k]), b - 0.001), end: Math.min(w.end, b) })));
 }
 
 // Stretches of 2 seconds or more that are neither quiet nor covered by a word.
@@ -490,45 +500,50 @@ export function unheardStretches(words, quiet, duration) {
 // The sound of the working copy as one track at 48 kHz, brought to the level of
 // the narration once, for the whole take, with a high-pass for rumble. Scenes
 // are slices of it, so the level never steps between them.
-// With takes, `edges` are where they meet, and `quiet` the takes without words,
-// like B-roll, which keep their room noise as quiet as it was: they get the
-// gain of the take before them, or after.
-export async function footageSpeech(file, out, edges = [], quiet = []) {
+// With takes, `cuts` are the samples where they meet (takeSamples), and `quiet`
+// the takes without words, like B-roll, which keep their room noise as quiet
+// as it was: they get the gain the take before them got at its end, or the
+// one after at its start.
+export async function footageSpeech(file, out, cuts = [], quiet = []) {
   if (fs.existsSync(out)) return readWav(out);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const raw = `${out}.raw.wav`;
   const parts = [];
   try {
     await ffmpeg(['-loglevel', 'error', '-y', '-i', file, '-vn', '-ac', '1', '-ar', String(FOOTAGE_RATE), '-af', 'aresample=async=1:first_pts=0,highpass=f=70', '-c:a', 'pcm_s16le', raw]);
-    if (!edges.length) {
+    if (!cuts.length) {
       await normalizeLoudness(raw, `${out}.partial.wav`, SPEECH_LUFS, FOOTAGE_RATE);
     } else {
       // Takes recorded apart are as loud as each other: each is leveled on its
       // own, cut at the sample where it starts.
-      const cuts = [0, ...edges.map((e) => Math.round(e * FOOTAGE_RATE)), Infinity];
+      const bounds = [0, ...cuts, Infinity];
       const all = [];
+      // The gain each leveled take got in its first and last two seconds, as
+      // measured, since leveling can do more than one gain over a take.
       const gains = [];
-      for (let k = 0; k + 1 < cuts.length; k++) {
+      const rms = (x) => Math.sqrt(x.reduce((n, v) => n + v * v, 0) / Math.max(1, x.length));
+      const near = 2 * FOOTAGE_RATE;
+      for (let k = 0; k + 1 < bounds.length; k++) {
         const piece = `${out}.take${k}.wav`;
         parts.push(piece, `${piece}.level.wav`);
-        await ffmpeg(['-loglevel', 'error', '-y', '-i', raw, '-af', `atrim=start_sample=${cuts[k]}${cuts[k + 1] < Infinity ? `:end_sample=${cuts[k + 1]}` : ''},asetpts=PTS-STARTPTS`, '-c:a', 'pcm_s16le', piece]);
+        await ffmpeg(['-loglevel', 'error', '-y', '-i', raw, '-af', `atrim=start_sample=${bounds[k]}${bounds[k + 1] < Infinity ? `:end_sample=${bounds[k + 1]}` : ''},asetpts=PTS-STARTPTS`, '-c:a', 'pcm_s16le', piece]);
         const { samples } = readWav(piece);
         if (quiet.includes(k) || samples.length / FOOTAGE_RATE < 0.4) {
           all.push(samples);
           gains.push(null);
           continue;
         }
-        const { inputI } = await normalizeLoudness(piece, `${piece}.level.wav`, SPEECH_LUFS, FOOTAGE_RATE);
-        gains.push(Number.isFinite(inputI) ? SPEECH_LUFS - inputI : 0);
+        await normalizeLoudness(piece, `${piece}.level.wav`, SPEECH_LUFS, FOOTAGE_RATE);
         // The leveled take keeps its length to the sample.
         const exact = new Float32Array(samples.length);
         exact.set(readWav(`${piece}.level.wav`).samples.subarray(0, samples.length));
+        const gain = (a, b) => (rms(samples.subarray(a, b)) > 1e-5 ? rms(exact.subarray(a, b)) / rms(samples.subarray(a, b)) : 1);
+        gains.push({ start: gain(0, near), end: gain(Math.max(0, samples.length - near), samples.length) });
         all.push(exact);
       }
       gains.forEach((g, k) => {
         if (g !== null) return;
-        const near = [...gains.slice(0, k)].reverse().find((x) => x !== null) ?? gains.slice(k + 1).find((x) => x !== null) ?? 0;
-        const times = 10 ** (near / 20);
+        const times = [...gains.slice(0, k)].reverse().find((x) => x !== null)?.end ?? gains.slice(k + 1).find((x) => x !== null)?.start ?? 1;
         all[k] = all[k].map((v) => Math.max(-1, Math.min(1, v * times)));
       });
       const total = new Float32Array(all.reduce((n, x) => n + x.length, 0));
@@ -559,7 +574,7 @@ export function footagePassages(heardWords, duration, fps, { tight = false, take
   const words = heardWords.filter((w) => w.start < duration - 0.1);
   const ranges = takes ? takes.map((t, k) => ({ take: k, from: t.from, to: Math.min(t.to, duration) })) : [{ take: null, from: 0, to: duration }];
   // A word near the end of a take is the take's; only the recording's last tenth of a second is left out.
-  const all = ranges.flatMap((r) => passagesIn(words.filter((w) => w.start >= r.from - 1e-6 && w.start < r.to), r.from, r.to, fps, tight)
+  const all = ranges.flatMap((r) => passagesIn(words.filter((w) => (takes ? inTake(w.start, r.from, r.to) : w.start < r.to)), r.from, r.to, fps, tight)
     .map((p) => (r.take === null ? p : { ...p, take: r.take })));
   if (!all.length) throw new ProjectError('the speech model heard no words in the recording, so there is nothing to make scenes from. Check that it has speech, and its language with --language.');
   return all;
@@ -653,14 +668,14 @@ export function footageScript(heardWords, duration, fps, title, options = {}) {
 
 // What init says about takes: one of another shape, which sits on black, and a
 // take without words.
-export function takesNotes(takes, infos, heardWords = null) {
+export function takesNotes(takes, infos, heardWords = null, size = workingSize(infos[0])) {
   const notes = [];
   const aspect = (i) => i.width / i.height;
   for (const [k, i] of infos.entries()) {
-    if (k && Math.abs(aspect(i) / aspect(infos[0]) - 1) > 0.02) notes.push(`${takes[k].file} is ${i.width}x${i.height}, another shape than the first, so it sits in the middle on black: a punch-in with s.footage({ zoom }) fills the frame.`);
+    if (Math.abs(aspect(i) / (size[0] / size[1]) - 1) > 0.02) notes.push(`${takes[k].file} is ${i.width}x${i.height}, another shape than the working copy's ${size.join('x')}, so it sits in the middle on black: a punch-in with s.footage({ zoom }) fills the frame.`);
   }
   for (const t of takes) {
-    if (heardWords && !heardWords.some((w) => w.start >= t.from && w.start < t.to)) notes.push(`The speech model heard no words in ${t.file}. When it is B-roll, a shot without speech, leave its seconds unused, copy the file into assets/broll/ and show it over the voice with s.clip ("explainroo docs footage", "B-roll"). There is no need to run init again.`);
+    if (heardWords && !heardWords.some((w) => inTake(w.start, t.from, t.to))) notes.push(`The speech model heard no words in ${t.file}. When it is B-roll, a shot without speech, leave its seconds unused, copy the file into assets/broll/ and show it over the voice with s.clip ("explainroo docs footage", "B-roll"). There is no need to run init again.`);
   }
   return notes;
 }
@@ -779,11 +794,15 @@ export function footageParent(input) {
 
 // The takes of a parent's recording inside a stretch of it, from its start.
 // Null when the stretch is all one take.
-function stretchTakes(takes, from, to) {
+function stretchTakes(takes, from, to, fps) {
   if (!takes) return null;
-  const inside = takes.filter((t) => t.to > from + 1e-6 && t.from < to - 1e-6)
-    .map((t) => ({ ...t, from: round(Math.max(t.from, from) - from), to: round(Math.min(t.to, to) - from) }));
-  return inside.length > 1 ? inside : null;
+  // In whole frames of the working copy, so no take of no frames comes along.
+  const f = (t) => Math.round(t * fps);
+  const inside = takes.map(({ fps: _, ...t }) => ({ ...t, f0: Math.max(f(t.from), f(from)) - f(from), f1: Math.min(f(t.to), f(to)) - f(from) }))
+    .filter((t) => t.f1 > t.f0)
+    .map(({ f0, f1, ...t }) => ({ ...t, from: round(f0 / fps), to: round(f1 / fps) }));
+  // A short inside one take keeps it, so the take's file is still named.
+  return inside.length ? inside : null;
 }
 
 // The words of a stretch of a parent's recording, as words of the stretch:
@@ -800,7 +819,7 @@ function stretchWords(parent, parentHash, from, to, edges = []) {
   return {
     language: kept.language,
     duration: round(to - from),
-    words: words.filter((w) => w.start >= from && w.start < to).map((w) => ({ ...w, start: shift(w.start), end: shift(w.end), ...(w.heardStart !== undefined ? { heardStart: shift(w.heardStart) } : {}) })),
+    words: words.filter((w) => inTake(w.start, from, to)).map((w) => ({ ...w, start: shift(w.start), end: shift(w.end), ...(w.heardStart !== undefined ? { heardStart: shift(w.heardStart) } : {}) })),
     quiet: kept.quiet.filter(([a, b]) => b > from && a < to).map(([a, b]) => [shift(a), shift(b)]),
     unheard: kept.unheard.filter(([a, b]) => b > from && a < to).map(([a, b]) => [shift(a), shift(b)]),
   };
@@ -881,8 +900,8 @@ export async function createFootageProject(target, input, { title, theme, size, 
     const hash = fileHash(dest);
     const parentHash = parent ? fileHash(parent.file, path.join(parent.dir, 'build', 'footage', 'hash.json')) : null;
     // A short of a project of takes keeps the takes in its stretch.
-    if (parent) takes = stretchTakes(readTakes(parent.file, parentHash), stretch?.from ?? 0, stretch?.to ?? info.duration);
-    if (takes) fs.writeFileSync(takesOut, JSON.stringify({ sha256: hash, takes }, null, 2) + '\n');
+    if (parent) takes = stretchTakes(readTakes(parent.file, parentHash), stretch?.from ?? 0, stretch?.to ?? info.duration, info.fps);
+    if (takes) fs.writeFileSync(takesOut, JSON.stringify({ sha256: hash, fps: config.fps, takes }, null, 2) + '\n');
     // The parent's words, when they are of its working copy and in this language, are not heard again.
     const reused = parent && parent.language === language ? stretchWords(parent, parentHash, stretch?.from ?? 0, stretch?.to ?? info.duration, takeEdges(readTakes(parent.file, parentHash))) : null;
     if (reused) fs.writeFileSync(wordsFile, JSON.stringify({ sha256: hash, ...reused }));
@@ -901,5 +920,5 @@ export async function createFootageProject(target, input, { title, theme, size, 
   fs.writeFileSync(path.join(target, 'script.md'), script);
   fs.writeFileSync(path.join(target, 'scenes.js'), fs.readFileSync(path.join(root, 'templates', 'footage', 'scenes.js'), 'utf8'));
   fs.writeFileSync(path.join(target, '.gitignore'), 'build/\nout/\n.env\nhistory/private/\nhistory/locks/\n');
-  return { target, config, info, note, heard, stretch, takes, format, takeNotes: takeInfos ? takesNotes(takes, takeInfos, heard.words) : [], parent: parent?.dir ?? null, scenes: (script.match(/^## /gm) || []).length };
+  return { target, config, info, note, heard, stretch, takes, format, takeNotes: takeInfos ? takesNotes(takes, takeInfos, heard.words, format.size) : [], parent: parent?.dir ?? null, scenes: (script.match(/^## /gm) || []).length };
 }

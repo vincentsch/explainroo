@@ -103,7 +103,7 @@ explainroo init videos/<name> --footage IMG_0411.mp4 IMG_0412.mp4 IMG_0413.mov
 ```
 
 They become one working copy, one take after the other, at the frame rate
-most of them have and the size of the largest. `init` lists each take with
+of most of their seconds and the size of the largest. `init` lists each take with
 its seconds in the working copy, `script.md` has a note where each one
 starts, like `> take 2 of 3: IMG_0412.mp4, from 5.200 s`, and `voice` names
 the take of each scene. Each take's sound is leveled on its own, so a quiet

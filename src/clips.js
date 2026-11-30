@@ -65,7 +65,9 @@ export function clipColors(video) {
   const tagged = { bt709: 'bt709', smpte170m: 'bt601', bt470bg: 'bt601' }[video.color_space];
   const matrix = tone ? 'bt709' : tagged ?? (Math.min(video.width ?? 0, video.height ?? 0) >= 720 ? 'bt709' : 'bt601');
   const range = !tone && (video.color_range === 'pc' || /^yuvj/.test(video.pix_fmt ?? '')) ? ':in_range=pc' : '';
-  return `${tone}scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))':in_color_matrix=${matrix}${range}:out_color_matrix=bt601`;
+  // To RGB, with the clip's own matrix; the JPEG encoder then writes the BT.601
+  // a browser reads. (scale's out_color_matrix doesn't reach the JPEG on ffmpeg 7.)
+  return `${tone}scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))':in_color_matrix=${matrix}${range},format=rgb24`;
 }
 
 // The file's own size in pixels, which a crop is given in. The frames are at
