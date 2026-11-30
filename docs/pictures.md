@@ -103,10 +103,12 @@ comes on "different".
   the size of a label like "fan".
 - **A diagram that builds, framed part by part.** When the voice walks
   through the parts of a picture that stays, bring the camera to each part as
-  it is named, then pull back to the whole:
-  `s.camera([{ at: 'fan', x: fan.x, y: fan.y, zoom: 1.8 }, { at: 'compressor', x: comp.x, y: comp.y, zoom: 1.8 }, { at: 'whole', x: s.cx, y: s.cy, zoom: 1 }])`,
-  with the boxes the elements return. A part close up is big enough to read;
-  the whole is the payoff.
+  it is named, then pull back to the whole. Work out where the parts go
+  first, call `s.camera` before you draw (it moves what is drawn after it),
+  then draw them there: `const fan = { x: left + w * 0.2, y: s.cy };`, then
+  `s.camera([{ at: 'fan', ...fan, zoom: 1.8 }, { at: 'whole', x: s.cx, y: s.cy, zoom: 1 }])`,
+  then `s.icon('fan', { ...fan, at: 'fan' })`. A part close up is big enough
+  to read; the whole is the payoff.
 - **An ending that answers the opening.** The last scene comes back to the
   first question and shows the answer in one picture.
 
@@ -119,7 +121,7 @@ what fails before you render:
 1. Hook: does the first frame show what the video is about with a picture, and do the first two seconds give a reason to keep watching?
 2. Pictures: does each frame show what its sentence says, with a diagram, a number, a real screen or an object, and not a card that repeats the words?
 3. Variety: do the scenes look different from each other, with a new layout when the idea changes?
-4. Phone: can you read every label in the sheet, and is the one thing each frame is about the biggest or brightest in it?
+4. Phone: can every label be read at the size a phone shows it, and is the one thing each frame is about the biggest or brightest in it?
 5. Ending: does the last frame show the main point, the answer to the opening?
 
 ## Layouts that work

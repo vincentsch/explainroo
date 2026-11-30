@@ -25,7 +25,7 @@ const PIPELINE = 7;
 // speech, and the result is saved. 4 reads maths written with signs, and 5
 // reads amounts with a currency symbol, like "R$ 100" for "cem reais", and
 // marks word times that are estimated.
-export const CHECK = 5;
+export const CHECK = 6;
 // The first rules that mark estimated word times.
 const ESTIMATED = 5;
 

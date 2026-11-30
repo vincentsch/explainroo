@@ -135,7 +135,12 @@ test('a number written in words with a hyphen matches its digits', async () => {
   const aligned = await alignSpeech(words, heard, 2, 'en', {});
   assert.deepEqual(aligned.words.map((w) => w.matched), [true, true, true, true, true]);
   assert.deepEqual(expand('twenty-one', 'en'), ['20', '1']);
-  // Words that aren't numbers keep their hyphen's meaning.
+  // Words that aren't numbers keep their hyphen's meaning, and so do pairs
+  // that aren't tens and ones, like "one-two".
   assert.deepEqual(expand('well-known', 'en'), ['wellknown']);
   assert.deepEqual(expand('two-thirds', 'en'), ['twothirds']);
+  const punch = await alignSpeech(['a', 'one-two', 'punch'].map((w) => ({ spoken: w, display: w })), [{ text: 'a', start: 0, end: 0.2 }, { text: '12', start: 0.3, end: 0.7 }, { text: 'punch', start: 0.8, end: 1.1 }], 2, 'en', {});
+  assert.deepEqual(punch.words.map((w) => w.matched), [true, false, true]);
+  // A non-breaking hyphen counts as a hyphen.
+  assert.deepEqual(expand('seventy\u2011three', 'en'), ['70', '3']);
 });

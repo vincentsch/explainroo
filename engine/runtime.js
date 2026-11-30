@@ -1314,7 +1314,7 @@ export class Engine {
         // camera shows it at its widest once it has arrived, once per video for
         // a label that comes back in later scenes. App screens and code use
         // smaller text on purpose.
-        else if (calm && (!calm.tx.ui || calm.tx.badge) && !calm.tx.block && !(wide && calm.tx.chart) && Math.round(calm.tx.size) < readable) once(`smallish:${text}`, () => add('hint', sc.id, calm.t, wide
+        else if (calm && (!calm.tx.ui || calm.tx.badge) && !calm.tx.block && !(wide && (calm.tx.chart || calm.tx.axis)) && Math.round(calm.tx.size) < readable) once(`smallish:${text}`, () => add('hint', sc.id, calm.t, wide
           ? `"${short(text)}" shows ${Math.round(calm.tx.size)}px tall at ${calm.t.toFixed(1)}s, small on a phone, which shows a wide video at about a fifth of its size; labels read best at ${Math.round(52 * scale1080)} to ${Math.round(64 * scale1080)}px. Make it bigger, or bring the camera closer`
           : `"${short(text)}" shows ${Math.round(calm.tx.size)}px tall at ${calm.t.toFixed(1)}s, small on a phone, where labels read best at ${Math.round(40 * scale1080)} to ${Math.round(56 * scale1080)}px; make it bigger, or give the picture more of the frame`));
         const message = viewWidth !== null && play ? playbackTextIssue(play.tx, W, H, viewWidth) : null;

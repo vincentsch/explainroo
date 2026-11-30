@@ -238,10 +238,10 @@ test('check judges text at the size the camera shows it, and with "defaults": "0
   assert.deepEqual(messages(still, 'alone', 'hard to read'), ['"fine print" is 18px, hard to read (use at least 24px)']);
   // At 48 pixels the label stays above 16 pixels in an 854 pixel player.
   const { more: size } = await check(project(t, { defaults: '0.5' }, { label: scenes.label }), (page) => page.evaluate(() => window.explainroo.check(0.5, 854)));
-  assert.deepEqual(size, []);
+  assert.deepEqual(size.filter((i) => !/small on a phone/.test(i.message)), []);
   // Without the line it is 34 pixels, as before.
   const { more: old } = await check(project(t, {}, { label: scenes.label }), (page) => page.evaluate(() => window.explainroo.check(0.5, 854)));
-  assert.deepEqual(old.map((i) => i.message.split(';')[0]), ['"water vapor" is 15.1px at a 854px player width']);
+  assert.deepEqual(old.filter((i) => /player width/.test(i.message)).map((i) => i.message.split(';')[0]), ['"water vapor" is 15.1px at a 854px player width']);
 });
 
 test('check warns about text and shapes a held shot cuts at the edge, not about those fully out of it or cut during a move', { skip }, async (t) => {

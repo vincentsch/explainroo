@@ -84,7 +84,8 @@ test('with "defaults": "0.6" a title wraps into even lines, labels and notes fol
   assert.ok(after.label.note.h > before.label.note.h);
   // The list items sit further apart.
   assert.ok(after.list.list[2].y - after.list.list[0].y > before.list.list[2].y - before.list.list[0].y);
-  assert.deepEqual(after.issues, []);
+  // A note of 34 px is small on a phone, a hint of its own.
+  assert.deepEqual(after.issues.filter((i) => !/small on a phone/.test(i.message)), []);
 });
 
 test('with "defaults": "0.6" box labels and text on a card that wrap get balanced lines, and plain text keeps its lines', { skip, timeout: 120000 }, async (t) => {
@@ -113,5 +114,5 @@ test('the studio look draws a band of color on a card with a color and puts list
   // Cards need room between the items.
   const clean = await look({ defaults: '0.6' }, t);
   assert.ok(studio.list.list[1].y - studio.list.list[0].y > clean.list.list[1].y - clean.list.list[0].y);
-  assert.deepEqual(studio.issues, []);
+  assert.deepEqual(studio.issues.filter((i) => !/small on a phone/.test(i.message)), []);
 });
