@@ -879,6 +879,8 @@ export class Stage {
       // A chart's value or label, which check reads since 0.6 and which the
       // cover counts only with "defaults": "0.6".
       chart: !!entry.chart,
+      // A chart's axis label, which only the phone hint leaves out.
+      axis: !!entry.axis,
     });
   }
 
@@ -1483,7 +1485,9 @@ export class Stage {
     const log = this.engine.drawLog;
     if (log && life.p >= 1 && !o.dashed && !o.fill && this._suppress === 0 && pts.length >= 2) {
       const name = o.id !== undefined && o.id !== null ? `the line "${o.id}"` : `the ${call} from ${Math.round(pts[0][0])},${Math.round(pts[0][1])}`;
-      log.lines.push({ kind: 'line', points: this._designPoints(along(o.close ? [...pts, pts[0]] : pts)), settled: this._settled(life), alpha: this.ctx.globalAlpha, order: log.order++, name, width: o.width ?? th.stroke.width });
+      // A see-through color makes the line as faint as its alpha.
+      const seen = parseColor(colorOf(th, o.color, 'ink'))?.a ?? 1;
+      log.lines.push({ kind: 'line', points: this._designPoints(along(o.close ? [...pts, pts[0]] : pts)), settled: this._settled(life), alpha: this.ctx.globalAlpha * seen, order: log.order++, name, width: o.width ?? th.stroke.width });
     }
     this.ctx.restore();
   }

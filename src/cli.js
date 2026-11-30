@@ -426,7 +426,7 @@ export async function main(argv) {
           ? `Its frames are larger than a phone shows them, so a label you only just read here is too small there; "check --view-width ${phone}" measures it`
           : r.thumb >= phone * 0.75
             ? `Its frames are about the size a phone held upright shows the video, so a label you can't read here is too small there; "check --view-width ${phone}" measures it`
-            : `Its frames are about half the size a phone shows them, so judge small text on a full-size still; "check --view-width ${phone}" measures it`;
+            : `Its frames are about half the size a phone shows them, so a label you only just read here reads there; "check --view-width ${phone}" measures it`;
         print(`${r.file} (${r.frames} frames${marked})\n\nOpen it and look at it like a viewer. ${size}. Fix what fails before you render:\n${asks}`, { ...r, checklist });
         return 0;
       }

@@ -143,7 +143,9 @@ function realign(info, language, accept = null) {
 // the transcript gives it today.
 export async function reviewSpeech(info, language) {
   // Older rules may have found near matches that today's rules confirm fully.
-  const base = { ...info, nearly: nearMatches(info.check === CHECK ? info : { ...info, nearly: undefined }, language) };
+  // When the scene can't be aligned again, the saved ones stay.
+  const fresh = info.check === CHECK ? null : realign(info, language) ? nearMatches({ ...info, nearly: undefined }, language) : null;
+  const base = { ...info, nearly: fresh ?? nearMatches(info, language) };
   if (info.check === CHECK || !Array.isArray(info.words)) return base;
   const again = realign(info, language);
   if (!again) return base;
