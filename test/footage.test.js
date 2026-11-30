@@ -406,6 +406,16 @@ test('a take that starts on a word at a frame that is no whole millisecond keeps
   // One frame later, no take of no frames.
   const later = await createFootageProject(path.join(dir, 'later'), target, { from: 32 / 30, to: 3, transcribe });
   assert.equal(later.takes.length, 1);
+  // A short from frame 2 has the edge at 0.966 s, and "Now" still starts the second take.
+  const across = await createFootageProject(path.join(dir, 'across'), target, { from: 2 / 30, to: 3, transcribe });
+  assert.deepEqual(across.takes.map((x) => x.from), [0, 0.966]);
+  const acrossScript = fs.readFileSync(path.join(dir, 'across', 'script.md'), 'utf8');
+  assert.match(acrossScript, /> take 2 of 2: b\.mp4, from 0\.966 s\n\n## s02 \{from=0\.967 to=[\d.]+\}\nNow go\./);
+  // voice hears "Now" in the scene of the second take only.
+  const { synthesize } = await import('../src/voice.js');
+  const voices = await synthesize(loadProject(target), { transcribe });
+  assert.ok(!/Now/.test(voices.s01.transcript), voices.s01.transcript);
+  assert.match(voices.s02.transcript, /^Now go\./);
 });
 
 test('words repaired near the end of a take stay in it, and so do their passages', async () => {

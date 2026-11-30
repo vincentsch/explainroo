@@ -577,7 +577,7 @@ export async function synthesize(project, { force = false, fresh = false, log = 
   const recordings = provider === 'recording' ? recordingFiles(project) : null;
   // A footage project: the recording, its words and its sound, read once.
   const footage = provider === 'footage' ? await footageSource(project, { log, transcribe }) : null;
-  const joins = footage ? footageJoins(project, footage.edges) : null;
+  const joins = footage ? footageJoins(project, footage.samples) : null;
   const result = {};
   const todo = [];
   for (const scene of project.script.scenes) {
@@ -844,18 +844,20 @@ async function footageSource(project, { log, transcribe }) {
 // Where each scene's span meets the one before and after it in the recording.
 // A span that goes on where the last one stopped joins it sample for sample;
 // only a real edit, a span skipped or moved, gets a short fade at that side.
-// So does the edge of a take, where one recording ends and the next starts.
-function footageJoins(project, edges = []) {
+// So does the edge of a take, where one recording ends and the next starts,
+// matched by its sample (`samples`, from takeSamples).
+function footageJoins(project, samples = []) {
   const fps = project.config.fps;
   const frame = (t) => Math.round(t * fps);
-  const takeEdge = new Set(edges.map(frame));
+  const sample = (t) => (frame(t) * FOOTAGE_RATE) / fps;
+  const takeEdge = new Set(samples);
   const scenes = project.script.scenes;
   return new Map(scenes.map((sc, i) => {
     const before = scenes[i - 1];
     const after = scenes[i + 1];
     return [sc.id, {
-      fadeIn: !before || frame(before.attrs.to) !== frame(sc.attrs.from) || takeEdge.has(frame(sc.attrs.from)),
-      fadeOut: !after || frame(after.attrs.from) !== frame(sc.attrs.to) || takeEdge.has(frame(sc.attrs.to)),
+      fadeIn: !before || frame(before.attrs.to) !== frame(sc.attrs.from) || takeEdge.has(sample(sc.attrs.from)),
+      fadeOut: !after || frame(after.attrs.from) !== frame(sc.attrs.to) || takeEdge.has(sample(sc.attrs.to)),
     }];
   }));
 }
@@ -907,7 +909,10 @@ async function footageScene(project, scene, hash, footage, join, key) {
   const start = f0 / fps;
   const duration = (f1 - f0) / fps;
   const local = (w) => ({ ...w, start: Math.max(0, w.start - start), end: Math.min(duration, Math.max(w.start - start + 0.05, w.end - start)) });
-  const heard = footage.heard.words.filter((w) => w.start >= start - 0.02 && w.start < start + duration).map(local);
+  // The words that start in the span, compared at the millisecond they are kept
+  // to; a little before its start, except across the edge of a take.
+  const takeStart = (footage.edges ?? []).find((e) => Math.abs(e - start) < 0.0005);
+  const heard = footage.heard.words.filter((w) => w.start >= (takeStart !== undefined ? takeStart - 0.0005 : start - 0.02) && w.start < start + duration - 0.0005).map(local);
   const units = scene.units.filter((u) => u.type === 'word');
   const aligned = await alignSpeech(units, heard, duration, config.language, { accept: project.heard });
   const wordTimes = [];

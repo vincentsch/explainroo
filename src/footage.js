@@ -346,15 +346,17 @@ export async function footageWords(file, sha256, language, { log = () => {}, tra
       // then hears in the silence is the end of one cut off before the piece.
       // Only for takes; a recording of one take is heard as before.
       let lead = 0;
-      if (edges.length && heard.words.length && heard.words.every((w) => w.start > b - a + 0.05)) {
+      const spoken = speechOnly(heard.words);
+      if (edges.length && spoken.length && spoken.every((w) => w.start > b - a + 0.05)) {
         lead = 2;
         const padded = new Float32Array(piece.length + lead * 16000);
         padded.set(piece, lead * 16000);
         heard = await transcribe(padded, { log, language });
       }
-      const at = (t) => round(edges.length ? Math.min(b, a + Math.max(0, t - lead)) : a + t);
+      // With takes, every time stays in the piece, and a start inside it, so no word moves into the next take.
+      const at = (t, last = b) => round(edges.length ? Math.min(last, a + Math.max(0, t - lead)) : a + t);
       const got = speechOnly(heard.words).filter((w) => w.start >= lead - 0.1)
-        .map((w, k) => ({ text: w.text.replace(/\s+/g, ' '), start: at(w.start), end: at(Math.max(w.start, w.end)), ...(k ? {} : { first: true }) }));
+        .map((w, k) => ({ text: w.text.replace(/\s+/g, ' '), start: at(w.start, b - 0.001), end: at(Math.max(w.start, w.end)), ...(k ? {} : { first: true }) }));
       if (depth < 2 && b - a > 8 && collapsed(got)) {
         const mid = softestMoment(samples, a + (b - a) * 0.35, a + (b - a) * 0.65);
         return [...await hear(a, mid, depth + 1), ...await hear(mid, b, depth + 1)];
@@ -800,7 +802,8 @@ function stretchTakes(takes, from, to, fps) {
   const f = (t) => Math.round(t * fps);
   const inside = takes.map(({ fps: _, ...t }) => ({ ...t, f0: Math.max(f(t.from), f(from)) - f(from), f1: Math.min(f(t.to), f(to)) - f(from) }))
     .filter((t) => t.f1 > t.f0)
-    .map(({ f0, f1, ...t }) => ({ ...t, from: round(f0 / fps), to: round(f1 / fps) }));
+    // Shifted as the words of the short are, so a word and its take's edge round the same way.
+    .map(({ f0, f1, ...t }) => ({ ...t, from: f0 ? round(Math.max(t.from, from) - from) : 0, to: round(Math.min(t.to, to) - from) }));
   // A short inside one take keeps it, so the take's file is still named.
   return inside.length ? inside : null;
 }
