@@ -133,10 +133,12 @@ function nearTimes(nearly, sc) {
 // Each word the speech check could not confirm, with its time in the video.
 // `offset` is where the transcribed piece starts. `alone` says for each word
 // whether the check of the narration alone confirmed it, and such a word has
-// `mix: true`: the music or the sounds may cover it.
-export function missedWords(words, aligned, offset, scene, alone = null) {
+// `mix: true`: the music or the sounds may cover it. `known` has each word's
+// time in the video from the timeline, which `voice` measured on the
+// narration alone; the times of a short piece of the mix can be lost.
+export function missedWords(words, aligned, offset, scene, alone = null, known = null) {
   return aligned.words.flatMap((a, k) => (a.matched ? [] : [{
-    ...(scene ? { scene } : {}), word: bareWord(words[k].display ?? words[k].spoken), time: Math.round((offset + a.start) * 100) / 100, ...(a.heard ? { heard: a.heard } : {}), ...(alone?.[k] ? { mix: true } : {}),
+    ...(scene ? { scene } : {}), word: bareWord(words[k].display ?? words[k].spoken), time: Math.round((known?.[k] ?? offset + a.start) * 100) / 100, ...(a.heard ? { heard: a.heard } : {}), ...(alone?.[k] ? { mix: true } : {}),
   }]));
 }
 
@@ -146,7 +148,7 @@ export function missedWords(words, aligned, offset, scene, alone = null) {
 // so it gets no advice about the music. Each pair is { scene, words, word, near,
 // heard, time, at }, with `mix: true` when the narration alone confirmed `word`,
 // and `at` the places of both words in `aligned`.
-export function heardAsOne(words, aligned, offset, scene, alone = null) {
+export function heardAsOne(words, aligned, offset, scene, alone = null, known = null) {
   const pairs = [];
   const used = new Set();
   const said = (k) => normWord(words[k].spoken);
@@ -162,7 +164,7 @@ export function heardAsOne(words, aligned, offset, scene, alone = null) {
       used.add(k);
       used.add(j);
       pairs.push({ ...(scene ? { scene } : {}), words: `${shown(first)} ${shown(second)}`, word: shown(j), near: shown(k), heard: bareWord(a.heard),
-        time: Math.round((offset + aligned.words[first].start) * 100) / 100, ...(alone?.[j] ? { mix: true } : {}), at: [first, second] });
+        time: Math.round((known?.[first] ?? offset + aligned.words[first].start) * 100) / 100, ...(alone?.[j] ? { mix: true } : {}), at: [first, second] });
       return;
     }
   });
@@ -226,12 +228,12 @@ export function soundsClose(word, heard) {
 // What verify says about words the narration alone confirmed and the final
 // mix heard as a form that sounds close, with the line for "heard" that has
 // every form of the run, from heardForms().
-export function closeText(list, forms) {
+export function closeText(list, forms, music = true) {
   const one = list.length === 1;
   const shown = list.slice(0, 12).map((u) => `"${u.word}" at ${u.time.toFixed(1)} s (heard "${u.heard}")`);
   const more = list.length > 12 ? `, and ${list.length - 12} more` : '';
   const words = [...new Map(list.map((u) => [normWord(u.word), { word: u.word, heard: bareWord(u.heard) }])).values()];
-  return `the speech check heard ${list.length} word${one ? '' : 's'} in the final mix as a form that sounds close: ${shown.join(', ')}${more}. The narration alone confirmed ${one ? 'it' : 'them'}, so the voice says ${one ? 'it' : 'them'} and the speech check only spells ${one ? 'it' : 'them'} another way over the music. Quieter music won't change that. Listen at ${one ? 'that time' : 'those times'} to be sure. If ${one ? 'it is' : 'they are'} said right, add this to video.json, and verify stops naming ${one ? 'it' : 'them'}: ${heardEntry(words, forms)}`;
+  return `the speech check heard ${list.length} word${one ? '' : 's'} in the final mix as a form that sounds close: ${shown.join(', ')}${more}. The narration alone confirmed ${one ? 'it' : 'them'}, so the voice says ${one ? 'it' : 'them'} and the speech check only spells ${one ? 'it' : 'them'} another way ${music ? "over the music. Quieter music won't change that" : 'in the final mix'}. Listen at ${one ? 'that time' : 'those times'} to be sure. If ${one ? 'it is' : 'they are'} said right, add this to video.json, and verify stops naming ${one ? 'it' : 'them'}: ${heardEntry(words, forms)}`;
 }
 
 // Whether verify may tell the user to lower the music: it is at the default
@@ -269,8 +271,8 @@ const dbQuieter = (from, to) => Math.round(20 * Math.log10(from / to));
 
 // The near matches of a transcribed piece of the video, with their times in it.
 // `offset` is where the piece starts.
-export function timedNear(words, aligned, offset) {
-  const times = aligned.words.filter((a) => a.nearly).map((a) => Math.round((offset + a.start) * 10) / 10);
+export function timedNear(words, aligned, offset, known = null) {
+  const times = aligned.words.flatMap((a, k) => (a.nearly ? [Math.round((known?.[k] ?? offset + a.start) * 10) / 10] : []));
   return nearList(words, aligned.words).map((n, i) => ({ ...n, time: times[i] }));
 }
 
@@ -729,12 +731,14 @@ export async function verify(project, { file = null, report: reportFile = null, 
         const aligned = await alignSpeech(words, own, t.dur, project.config.language, { accept: project.heard });
         const rate = aligned.matchRate;
         const alone = confirmedAlone(project, t.id, words);
-        const pairs = heardAsOne(words, aligned, from / 16000, t.id, alone);
+        // Each word's time in the video, from the timeline.
+        const known = t.words?.length === words.length ? t.words.map((w) => t.start + w.start) : null;
+        const pairs = heardAsOne(words, aligned, from / 16000, t.id, alone, known);
         const rest = withoutPairs(aligned, pairs);
-        const near = timedNear(words, rest, from / 16000);
+        const near = timedNear(words, rest, from / 16000, known);
         scenes.push({ id: t.id, matchRate: Math.round(rate * 1000) / 1000, nearly: near });
         nearly.push(...near.map((n) => ({ scene: t.id, ...n })));
-        unconfirmed.push(...missedWords(words, rest, from / 16000, t.id, alone));
+        unconfirmed.push(...missedWords(words, rest, from / 16000, t.id, alone, known));
         together.push(...pairs.map(({ at, ...p }) => p));
         total += words.length;
         matched += rate * words.length;
@@ -850,7 +854,7 @@ function speechIssues(project, speech, issues) {
   // Every form each word was heard as in the mix, then the forms of "heard".
   const forms = heardForms(speech.nearly, speech.unconfirmed, givenForms(project.heard));
   speech.heard = formsOf([...speech.nearly, ...speech.unconfirmed], forms);
-  if (close.length) issues.push({ level: 'hint', message: closeText(close, forms) });
+  if (close.length) issues.push({ level: 'hint', message: closeText(close, forms, Boolean(project.config.music)) });
   if (missed.length) issues.push({ level: 'warn', message: unconfirmedText(missed) + mixAdvice(missed, project.config.music, project.config.language) });
   if (speech.matchRate < 0.85) issues.push({ level: 'warn', message: `only ${Math.round(speech.matchRate * 100)}% of the script was understood in the final mix; ${canLower(project.config.music) ? 'lower music.volume or check pronunciation' : 'listen to it and check pronunciation'}` });
 }

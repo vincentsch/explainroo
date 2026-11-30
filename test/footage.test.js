@@ -357,3 +357,18 @@ test('each take is leveled on its own, and a take without words keeps the gain o
   assert.ok(Math.abs(20 * Math.log10(rms(part(samples, 0)) / rms(part(samples, 2)))) < 1, `${db(0)} ${db(2)}`);
   assert.ok(Math.abs(db(1) - db(0)) < 1, `the noise got ${db(1).toFixed(1)} dB, the take before it ${db(0).toFixed(1)} dB`);
 });
+
+test('a short piece that loses its times is heard again with silence before it', async (t) => {
+  const { footageWords } = await import('../src/footage.js');
+  const dir = temp(t);
+  const file = path.join(dir, 'take.wav');
+  await ffmpeg(['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=f=300:d=3:sample_rate=48000', '-c:a', 'pcm_s16le', file]);
+  // As the speech model does: without silence before it, every word at twice the length.
+  const transcribe = async (samples) => {
+    const lead = samples[100] === 0 ? 2 : 0;
+    const words = lead ? [{ text: 'cut', start: 1.6, end: 1.9 }, { text: 'One', start: 2.2, end: 2.5 }, { text: 'two.', start: 2.6, end: 3 }] : [{ text: 'One', start: 5.98, end: 5.98 }, { text: 'two.', start: 5.98, end: 5.98 }];
+    return { text: '', words };
+  };
+  const heard = await footageWords(file, 'x', 'en', { transcribe });
+  assert.deepEqual(heard.words.map((w) => [w.text, w.start, w.end]), [['One', 0.2, 0.5], ['two.', 0.6, 1]]);
+});

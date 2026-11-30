@@ -330,8 +330,22 @@ export async function footageWords(file, sha256, language, { log = () => {}, tra
     // The speech model sometimes gives a run of words one time, and loses the
     // rest of its piece; a piece like that is heard again in two halves.
     const hear = async (a, b, depth = 0) => {
-      const heard = await transcribe(samples.subarray(Math.floor(a * 16000), Math.floor(b * 16000)), { log, language });
-      const got = speechOnly(heard.words).map((w, k) => ({ text: w.text.replace(/\s+/g, ' '), start: round(a + w.start), end: round(a + Math.max(w.start, w.end)), ...(k ? {} : { first: true }) }));
+      const piece = samples.subarray(Math.floor(a * 16000), Math.floor(b * 16000));
+      let heard = await transcribe(piece, { log, language });
+      // A short piece that starts in the middle of speech, like a take, can
+      // lose its times: every word gets one time past its end. With two
+      // seconds of silence before it, the speech model keeps time; a word it
+      // then hears in the silence is the end of one cut off before the piece.
+      let lead = 0;
+      if (heard.words.some((w) => w.start > b - a + 0.05)) {
+        lead = 2;
+        const padded = new Float32Array(piece.length + lead * 16000);
+        padded.set(piece, lead * 16000);
+        heard = await transcribe(padded, { log, language });
+      }
+      const at = (t) => round(Math.min(b, a + Math.max(0, t - lead)));
+      const got = speechOnly(heard.words).filter((w) => w.start >= lead - 0.1)
+        .map((w, k) => ({ text: w.text.replace(/\s+/g, ' '), start: at(w.start), end: at(Math.max(w.start, w.end)), ...(k ? {} : { first: true }) }));
       if (depth < 2 && b - a > 8 && collapsed(got)) {
         const mid = softestMoment(samples, a + (b - a) * 0.35, a + (b - a) * 0.65);
         return [...await hear(a, mid, depth + 1), ...await hear(mid, b, depth + 1)];

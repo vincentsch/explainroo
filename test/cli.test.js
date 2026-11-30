@@ -203,7 +203,7 @@ test('init writes a neutral starter whose scenes match, with "defaults", and say
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^next: write the narration in script\.md, then run ".+ voice .+bees"\. After that, draw each scene in scenes\.js and run ".+ check .+bees"\.$/m);
   // One line says what the "defaults" line is for, and where its changes are listed.
-  assert.match(r.out, /^"defaults": "0\.7" in video\.json keeps this look when explainroo changes later\. ".+ docs settings defaults" lists what it changes\.$/m);
+  assert.match(r.out, /^"defaults": "0\.10" in video\.json keeps this look when explainroo changes later\. ".+ docs settings defaults" lists what it changes\.$/m);
   assert.equal(r.out.match(/"defaults"/g).length, 1);
   const docs = await runAll(['docs', 'settings', 'defaults']);
   assert.equal(docs.code, 0, docs.err);
