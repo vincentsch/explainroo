@@ -29,7 +29,7 @@ import { clipPricesToday, showsClipPrices } from './price-list.js';
 import { narrationTime, speechKeys } from './voice.js';
 import { createFootageProject, fileHash, footageWords, footagePassages, pictureSeconds, takeLabel, readTakes, takeEdges, FOOTAGE_FILE } from './footage.js';
 import { buildTimeline, estimateLength, estimateLine, targetNotes } from './timeline.js';
-import { estimatedChapterHints } from './chapters.js';
+import { estimatedChapterHints, youtubeFrame } from './chapters.js';
 import { formatSet, setSetting } from './set.js';
 import { findEnv } from './env.js';
 import { formatPackage, packageOverrides, packageVideo } from './package.js';
@@ -419,7 +419,15 @@ export async function main(argv) {
         const marked = r.marked.length ? `, ${r.marked.length} marked "camera moving" or "drawing in" under the frame` : '';
         const checklist = project.config.footage ? FOOTAGE_CHECKLIST : SHEET_CHECKLIST;
         const asks = checklist.map((q, i) => `  ${i + 1}. ${q}`).join('\n');
-        print(`${r.file} (${r.frames} frames${marked})\n\nOpen it and look at it like a viewer. Its frames are small, so judge the size of text on a full-size still. Fix what fails before you render:\n${asks}`, { ...r, checklist });
+        // How the frames of the sheet compare with what a phone held upright
+        // shows: a video about 360 pixels wide, wide or tall.
+        const phone = 360;
+        const size = r.thumb >= phone * 1.5
+          ? `Its frames are larger than a phone shows them, so a label you only just read here is too small there; "check --view-width ${phone}" measures it`
+          : r.thumb >= phone * 0.75
+            ? `Its frames are about the size a phone held upright shows the video, so a label you can't read here is too small there; "check --view-width ${phone}" measures it`
+            : `Its frames are about half the size a phone shows them, so a label you only just read here reads there; "check --view-width ${phone}" measures it`;
+        print(`${r.file} (${r.frames} frames${marked})\n\nOpen it and look at it like a viewer. ${size}. Fix what fails before you render:\n${asks}`, { ...r, checklist });
         return 0;
       }
       case 'check': {
@@ -441,7 +449,7 @@ export async function main(argv) {
         notice(watermark);
         const r = await render(project, { log, draft: !!flags.draft, transparent: !!flags.transparent, from: num(flags.from, 'from'), to: num(flags.to, 'to'), workers: num(flags.workers, 'workers'), scale: num(flags.scale, 'scale'), out: textFlag(flags, 'out'), format: textFlag(flags, 'format') });
         // Chapters come from the scenes that name one; say so, rather than leave a file out without a word.
-        const noChapters = !r.chapters && flags.from === undefined && flags.to === undefined
+        const noChapters = !r.chapters && flags.from === undefined && flags.to === undefined && youtubeFrame(project.config)
           ? '\nno chapters: no scene names one. A scene with chapter="Title" in its braces starts one ("explainroo docs writing")' : '';
         print([r.out, r.subtitles?.srt, r.subtitles?.vtt, r.chapters, r.cover].filter(Boolean).map((f) => path.relative(process.cwd(), f) || f).join('\n') + noChapters, { ...r, watermark });
         return 0;
@@ -936,6 +944,15 @@ function qualityOverride(flags) {
   return { motionBlur: false };
 }
 
+// For a tall or square video, the content area that s.safe gives the scenes,
+// so the layout is planned for it from the start.
+function contentLine(config, dir) {
+  const cfg = normalizeConfig({ ...config }, dir);
+  if (cfg.width > cfg.height) return '';
+  const { safe } = layoutAreas(cfg, cfg.width, cfg.height);
+  return `\ns.safe, the part of the ${cfg.width}x${cfg.height} frame free of captions and the app's buttons, is ${Math.round(safe.w)}x${Math.round(safe.h)} at ${Math.round(safe.x)},${Math.round(safe.y)}: words and the subject go there, and a background may fill s.full.`;
+}
+
 function init(dir, flags, print) {
   if (!dir) throw new ProjectError('usage: explainroo init <dir> [--format product-launch] [--theme studio] [--size youtube|tiktok|linkedin|...] [--pace 1.2] [--language es] [--voice af_heart] [--title "..."]');
   const target = path.resolve(dir);
@@ -964,7 +981,7 @@ function init(dir, flags, print) {
   if (flags.pace !== undefined) config.pace = num(flags.pace, 'pace');
   normalizeConfig(config, format?.dir ?? '.');
   // What the "defaults" line is for, said once, when it is written.
-  const defaults = `"defaults": "${config.defaults}" in video.json keeps this look when explainroo changes later. "${selfCommand()} docs settings defaults" lists what it changes.`;
+  const defaults = `"defaults": "${config.defaults}" in video.json keeps this look when explainroo changes later. "${selfCommand()} docs settings defaults" lists what it changes.${contentLine(config, format?.dir ?? '.')}`;
   if (format) {
     startFromFormat(format, target, config);
     fs.writeFileSync(path.join(target, '.gitignore'), 'build/\nout/\n.env\nhistory/private/\nhistory/locks/\n');

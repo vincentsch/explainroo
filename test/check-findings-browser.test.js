@@ -402,14 +402,19 @@ test('check warns about an arrow through a shape that is not one of its ends, an
   assert.match(edges.find((m) => m.includes('1100')), /^the 2nd s\.arrow from 300,900 to 300,1100 runs off the frame \(/);
 });
 
-test('check gives a hint for text below 40 pixels in a tall or square frame, which people watch on a phone, and not in a wide one', { skip }, async (t) => {
+test('check gives a hint for text below 40 pixels, in a tall frame and in a wide one, which a phone shows small too', { skip }, async (t) => {
   const scenes = { labels: "s.icon('snowflake', { x: s.cx, y: 700, size: 160, label: 'Cold coils', at: 0 }); s.text('Big enough', { x: s.cx, y: 400, size: 44, at: 0 });" };
   const tall = await check(project(t, { size: 'tiktok', camera: 'still' }, scenes));
   const hints = tall.filter((i) => /small on a phone/.test(i.message));
   assert.deepEqual(hints.map((i) => i.level), ['hint']);
   assert.match(hints[0].message, /^"Cold coils" shows 36px tall at \d\.\ds, small on a phone, where labels read best at 40 to 56px; make it bigger, or give the picture more of the frame$/);
   const wide = await check(project(t, { camera: 'still' }, scenes));
-  assert.deepEqual(wide.filter((i) => /small on a phone/.test(i.message)), []);
+  const wideHints = wide.filter((i) => /small on a phone/.test(i.message));
+  assert.deepEqual(wideHints.map((i) => i.level), ['hint']);
+  assert.match(wideHints[0].message, /^"Cold coils" shows 36px tall at \d\.\ds, small on a phone, which shows a wide video at about a fifth of its size; labels read best at 52 to 64px\. Make it bigger, or bring the camera closer$/);
+  // A chart's labels in a wide video are small on purpose.
+  const chart = await check(project(t, { camera: 'still' }, { bars: "s.bars([{ label: 'North', value: 3 }, { label: 'South', value: 5 }], { at: 0 });" }));
+  assert.deepEqual(chart.filter((i) => /small on a phone/.test(i.message)), []);
 });
 
 test('when the scene\'s camera zoom pushes text out of the TikTok content area, check names the zoom', { skip }, async (t) => {

@@ -40,6 +40,9 @@ gets, which is the video without the watermark.
   frame. The first spoken line names the stakes or the question. No greeting
   and no setup.
 - **Bold captions** sit in the safe area, two to four words at a time.
+- **Big pictures.** A phone shows the tall frame at about a third of its
+  size, under the app's buttons. The subject fills at least half of the
+  content area; labels are 56 px or more and lines `width: 8` or more.
 - **The picture changes at least every 2 seconds.** A second hook halfway,
   like "Here's the good part", keeps people watching. These count as a
   change:
@@ -262,7 +265,7 @@ A thin bar above the content area that fills over the whole video. `x`,
 The closing card: an icon, a bold title and up to three short lines with check
 marks. `tone` (`'good'`, `'bad'`, `'info'` or `'dark'`), `icon`, `title`,
 `lines` (texts, or `{ text, at }` for a line on its own cue), `x`, `y`, `w`,
-`card` (its color), `at`, `out`, `sfx`, `id`. It returns its box. With
+`card` (its color), `iconColor` (the icon's disc, the tone's by default), `at`, `out`, `sfx`, `id`. It returns its box. With
 `"defaults": "0.6"`, the title and each line wrap into lines of about the same
 length, so no word sits alone on a line.
 

@@ -321,6 +321,16 @@ export function targetNotes(timeline, perMinute = null) {
     const cut = perMinute ? ` Cut about ${Math.max(1, Math.round((t.over / 60) * perMinute))} words, or raise targetSeconds.` : '';
     return [{ level: 'warn', message: `the video runs ${t.natural.toFixed(1)} s, ${t.over.toFixed(1)} s over targetSeconds ${t.seconds}. The longest ${longest.length === 1 ? 'scene is' : 'scenes are'} ${list}.${cut}` }];
   }
-  if (t.added > 3) return [{ level: 'warn', message: `targetSeconds ${t.seconds} adds ${t.added.toFixed(1)} s to the hold of every scene, because the narration with its pauses runs ${t.natural.toFixed(1)} s. Write more narration, or lower targetSeconds.` }];
+  const narrated = timeline.scenes.some((sc) => sc.voice);
+  if (t.added > 3) return [{ level: 'warn', message: narrated
+    ? `targetSeconds ${t.seconds} adds ${t.added.toFixed(1)} s to the hold of every scene, because the narration with its pauses runs ${t.natural.toFixed(1)} s. Write more narration, or lower targetSeconds.`
+    : `targetSeconds ${t.seconds} adds ${t.added.toFixed(1)} s to every scene, which runs ${t.natural.toFixed(1)} s without it. Give the scenes more to show, or lower targetSeconds.` }];
+  // Less a scene, but a lot in all: a narrated video padded by a sixth or
+  // more, with holds of 1.5 s more a scene, has seconds where nothing is said.
+  const short = t.seconds - t.natural;
+  if (narrated && t.added >= 1.5 && short >= t.seconds / 6 - 1e-6) {
+    const more = perMinute ? ` Write about ${Math.max(1, Math.round((short / 60) * perMinute))} more words, or lower targetSeconds.` : ' Write more narration, or lower targetSeconds.';
+    return [{ level: 'warn', message: `targetSeconds ${t.seconds} adds ${short.toFixed(1)} s in all, ${t.added.toFixed(1)} s to the hold of each scene, because the narration with its pauses runs ${t.natural.toFixed(1)} s: holds that long read as dead air.${more}` }];
+  }
   return [];
 }

@@ -56,6 +56,9 @@ test('targetSeconds spreads the missing time evenly over the holds, so the video
   // More than 3 seconds a scene is said, and a little is not.
   assert.match(targetNotes(fitted)[0].message, /^targetSeconds 40 adds \d+\.\d s to the hold of every scene, because the narration with its pauses runs \d+\.\d s\. Write more narration, or lower targetSeconds\.$/);
   assert.deepEqual(targetNotes(buildTimeline(project(src, { targetSeconds: plain.duration + 2 }), voices)), []);
+  // Less than 3 s a scene, but a sixth of the video or more in all, is dead air too.
+  const padded = targetNotes(buildTimeline(project(src, { targetSeconds: Math.ceil(plain.duration * 1.3) }), voices), 150);
+  assert.match(padded[0]?.message ?? '', /^targetSeconds \d+ adds \d+\.\d s in all, \d+\.\d s to the hold of each scene, because the narration with its pauses runs \d+\.\d s: holds that long read as dead air\. Write about \d+ more words, or lower targetSeconds\.$/);
 });
 
 test('a video longer than targetSeconds stays as it is, and the note names its three longest scenes', () => {

@@ -574,7 +574,7 @@ export const SHEET_CHECKLIST = [
   'Hook: does the first frame show what the video is about with a picture, and do the first two seconds give a reason to keep watching?',
   'Pictures: does each frame show what its sentence says, with a diagram, a number, a real screen or an object, and not a card that repeats the words?',
   'Variety: do the scenes look different from each other, with a new layout when the idea changes?',
-  'Phone: can every word be read on a phone, with one clear thing to look at in each frame?',
+  'Phone: can every label be read at the size a phone shows it, and is the one thing each frame is about the biggest or brightest in it?',
   'Ending: does the last frame show the main point, the answer to the opening?',
 ];
 
@@ -630,7 +630,7 @@ export async function sheet(project, { scene = null, every = null, times: moment
   const { notes } = await withEngine(project, timeline, { scale, log }, (page) => page.evaluate((o) => window.explainroo.sheet(o), { times, labels, cols: c, thumb, path: file }));
   // The frames caught in a camera move, or while something draws itself in.
   const marked = notes.flatMap((note, i) => (note ? [{ time: Math.round(times[i] * 100) / 100, label: labels[i], note }] : []));
-  return { file: path.join(project.dir, file), frames: times.length, ...(moments ? { times: times.map((T, i) => ({ time: Math.round(T * 100) / 100, label: labels[i] })) } : {}), marked };
+  return { file: path.join(project.dir, file), frames: times.length, ...(moments ? { times: times.map((T, i) => ({ time: Math.round(T * 100) / 100, label: labels[i] })) } : {}), marked, thumb, wide: timeline.width >= timeline.height };
 }
 
 // Why verify has no video: the file it looked for, and the videos that are in

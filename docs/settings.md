@@ -65,8 +65,10 @@ rest of the file keeps its order.
 The `"defaults"` line keeps a video looking the same when you update
 explainroo. A new version may draw some things in a new way, like the size of
 arrow labels, and it does so only in a project whose line names that version
-or a later one. `init` writes `"defaults": "0.10"`, so a project made now keeps
-the look of 0.10 after later updates. A project without the line keeps the look
+or a later one. Versions count as explainroo's own do, so 0.10 comes after
+0.7 and has what each section below says for 0.5, 0.6 and 0.7. `init`
+writes `"defaults": "0.10"`, so a project made now keeps the look of 0.10
+after later updates. A project without the line keeps the look
 it had before 0.5, frame for frame, also its cover, and one with `"0.5"` keeps
 the look of explainroo 0.5. To give an older project the new look, set the
 line to `"0.10"`, then look at `still` and `sheet` again, because labels may

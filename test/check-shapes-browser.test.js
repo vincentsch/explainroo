@@ -238,10 +238,10 @@ test('check judges text at the size the camera shows it, and with "defaults": "0
   assert.deepEqual(messages(still, 'alone', 'hard to read'), ['"fine print" is 18px, hard to read (use at least 24px)']);
   // At 48 pixels the label stays above 16 pixels in an 854 pixel player.
   const { more: size } = await check(project(t, { defaults: '0.5' }, { label: scenes.label }), (page) => page.evaluate(() => window.explainroo.check(0.5, 854)));
-  assert.deepEqual(size, []);
+  assert.deepEqual(size.filter((i) => !/small on a phone/.test(i.message)), []);
   // Without the line it is 34 pixels, as before.
   const { more: old } = await check(project(t, {}, { label: scenes.label }), (page) => page.evaluate(() => window.explainroo.check(0.5, 854)));
-  assert.deepEqual(old.map((i) => i.message.split(';')[0]), ['"water vapor" is 15.1px at a 854px player width']);
+  assert.deepEqual(old.filter((i) => /player width/.test(i.message)).map((i) => i.message.split(';')[0]), ['"water vapor" is 15.1px at a 854px player width']);
 });
 
 test('check warns about text and shapes a held shot cuts at the edge, not about those fully out of it or cut during a move', { skip }, async (t) => {
@@ -494,4 +494,24 @@ test('check sees the words of a chart, so a held shot that cuts them is found li
   }, { dur: 5 }));
   const cut = issues.filter((i) => i.message.startsWith('the camera cuts off'));
   assert.ok(cut.some((i) => /^the camera cuts off "(Mon|Tue|Wed|Compound|Simple)"/.test(i.message)), JSON.stringify(issues));
+});
+
+test('check warns when a plain line runs through text, not when it passes under it or the text has a card', { skip, timeout: 120000 }, async (t) => {
+  const p = project(t, {}, {
+    // A house wall through a temperature, as an agent drew it.
+    wall: `s.text('50 °C', { x: 960, y: 540, size: 56, at: 0 });
+    s.line([[960, 300], [960, 800]], { width: 4, at: 0 });`,
+    // An axis just under its label.
+    under: `s.text('time', { x: 960, y: 500, size: 48, at: 0 });
+    s.line([[700, 524], [1220, 524]], { at: 0 });`,
+    // A label on a card of its own, drawn after the line.
+    card: `s.line([[700, 540], [1220, 540]], { at: 0 });
+    s.text('on top', { x: 960, y: 540, size: 48, bg: true, at: 0 });`,
+    // A dashed line is drawn in gaps, and is left out.
+    dashed: `s.text('between', { x: 960, y: 540, size: 48, at: 0 });
+    s.line([[700, 540], [1220, 540]], { dashed: true, at: 0 });`,
+  });
+  const issues = await check(p);
+  assert.deepEqual(messages(issues, 'wall', 'crosses'), ['the 1st s.line from 960,300 crosses the text "50 °C"; move the text off the line, or give it a card with bg: true']);
+  for (const id of ['under', 'card', 'dashed']) assert.deepEqual(messages(issues, id, 'crosses'), [], id);
 });

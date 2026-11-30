@@ -879,6 +879,8 @@ export class Stage {
       // A chart's value or label, which check reads since 0.6 and which the
       // cover counts only with "defaults": "0.6".
       chart: !!entry.chart,
+      // A chart's axis label, which only the phone hint leaves out.
+      axis: !!entry.axis,
     });
   }
 
@@ -1464,6 +1466,7 @@ export class Stage {
     const th = this.theme;
     const pts = points.map((p) => this._point(p)).map((p) => [p.x, p.y]);
     const life = this._life(o, 'line', { enter: o.enter ?? 'draw' });
+    const call = this._call('line');
     if (this.engine.layoutLog) {
       const xs = pts.map((p) => p[0]);
       const ys = pts.map((p) => p[1]);
@@ -1477,6 +1480,15 @@ export class Stage {
     this.ctx.globalAlpha *= tr.a * (o.opacity ?? 1);
     const prog = life.enter === 'draw' ? { stroke: ease.inOut(life.p), fill: 1 } : { stroke: 1, fill: 1 };
     this.pen.draw(this.ctx, { kind: 'poly', points: pts, close: !!o.close }, { stroke: colorOf(th, o.color, 'ink'), width: o.width ?? th.stroke.width, fill: o.fill ? colorOf(th, o.fill) : undefined, dashed: o.dashed, seed: this._seed('line', o), single: true, glow: o.glow ?? 0 }, prog);
+    // A solid line, for check to see text it runs through. It is kept apart
+    // from the strokes of arrows and marks, which choose the cover.
+    const log = this.engine.drawLog;
+    if (log && life.p >= 1 && !o.dashed && !o.fill && this._suppress === 0 && pts.length >= 2) {
+      const name = o.id !== undefined && o.id !== null ? `the line "${o.id}"` : `the ${call} from ${Math.round(pts[0][0])},${Math.round(pts[0][1])}`;
+      // A see-through color makes the line as faint as its alpha.
+      const seen = parseColor(colorOf(th, o.color, 'ink'))?.a ?? 1;
+      log.lines.push({ kind: 'line', points: this._designPoints(along(o.close ? [...pts, pts[0]] : pts)), settled: this._settled(life), alpha: this.ctx.globalAlpha * seen, order: log.order++, name, width: o.width ?? th.stroke.width });
+    }
     this.ctx.restore();
   }
 
@@ -2610,7 +2622,7 @@ export class Stage {
         ctx.textBaseline = 'top';
         ctx.fillText(String(d.label), cx, base + 16);
         const lw = ctx.measureText(String(d.label)).width;
-        this._logText({ text: String(d.label), x0: cx - lw / 2, y0: base + 16, x1: cx + lw / 2, y1: base + 16 + ls, size: ls, fg: ctx.fillStyle, bg: null });
+        this._logText({ text: String(d.label), x0: cx - lw / 2, y0: base + 16, x1: cx + lw / 2, y1: base + 16 + ls, size: ls, fg: ctx.fillStyle, bg: null, axis: true });
         ctx.restore();
       }
     });

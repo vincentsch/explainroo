@@ -145,6 +145,11 @@ export function expand(word, language = 'en') {
     return n ? [digits || n] : [];
   }
   const raw = String(word).trim().toLowerCase();
+  // A tens-and-ones number written with a hyphen, like "seventy-three", is
+  // said as two words, which Whisper writes as 73: "seventy" and "three".
+  // Other pairs, like "one-two", stay one word.
+  const compound = /^[^a-z]*(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-‐‑](one|two|three|four|five|six|seven|eight|nine)[^a-z]*$/.exec(raw);
+  if (compound) return [canon(compound[1]), canon(compound[2])];
   // Whisper splits "1.1.1.1" into "1", ".1", ".1", ".1": a leading dot is a spoken "dot".
   const lead = /^\.[a-z0-9]/i.test(raw) ? ['dot'] : [];
   const n = canon(word);
