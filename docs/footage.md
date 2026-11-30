@@ -103,22 +103,25 @@ explainroo init videos/<name> --footage IMG_0411.mp4 IMG_0412.mp4 IMG_0413.mov
 ```
 
 They become one working copy, one take after the other, at the frame rate
-and size of the first. `init` lists each take with its seconds in the working
-copy, and `script.md` has a note where each one starts, like
-`> take 2 of 3: IMG_0412.mp4, from 5.200 s`. Each take's sound is leveled on
-its own, so a quiet take is as loud as the rest. All the takes are wide, or
-all tall. A take of another shape sits in the middle on black, and `init`
-says so.
+most of them have and the size of the largest. `init` lists each take with
+its seconds in the working copy, `script.md` has a note where each one
+starts, like `> take 2 of 3: IMG_0412.mp4, from 5.200 s`, and `voice` names
+the take of each scene. Each take's sound is leveled on its own, so a quiet
+take is as loud as the rest. All the takes are wide, or all tall. A take of
+another shape sits in the middle on black, and `init` says so.
 
 - Read the whole of `script.md` first. When a line is said twice, keep the
-  last whole try and delete the others, false starts above all.
+  last whole try, in the order the takes were given, and delete the others,
+  false starts above all.
 - Order the scenes by the story, not by when they were filmed.
 - A cut between two takes filmed from the same spot jumps. Punch in on the
-  scene after it, like `s.footage({ zoom: 1.2 })`, or lay B-roll over the cut.
+  scene after it, like `s.footage({ zoom: 1.2, focus: [0.5, 0.35] })` with
+  `focus` on the face, or lay B-roll over the cut.
 - A scene never runs from one take into the next. `check` warns when one
   does, and says where to end it.
 - A clip without speech, like a shot of the product, is B-roll, not a take
-  (see "B-roll").
+  (see "B-roll"). When one went into the takes, leave its seconds out of the
+  scenes and copy the file into `assets/broll/`; `init` needn't run again.
 
 ## Graphics on the words
 
@@ -131,8 +134,10 @@ what goes on top, each on its own cue, like any other scene.
 - `zoom` (1 to 8) and `focus` (`[x, y]` from 0 to 1, the point to keep in
   view): a punch-in, like `{ zoom: 1.3, focus: [0.5, 0.35] }` for a face in
   the upper middle. A punch-in on the scene after a cut hides the jump. A
-  long take gets life from a slow push-in:
+  long scene gets life from a slow push-in:
   `zoom: s.keys([{ at: 0, v: 1 }, { at: s.dur, v: 1.08, ease: 'linear' }])`.
+  Give it to a scene that starts after a cut: every scene starts at its own
+  zoom, so between two scenes that run on, it would jump back.
 - `fit`: `'cover'` (the default) fills the frame or box and crops,
   `'contain'` shows all of the recording.
 - `x`, `y`, `w`, `h`: the recording in a box, like beside a chart. It then
