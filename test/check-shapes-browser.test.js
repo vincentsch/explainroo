@@ -495,3 +495,23 @@ test('check sees the words of a chart, so a held shot that cuts them is found li
   const cut = issues.filter((i) => i.message.startsWith('the camera cuts off'));
   assert.ok(cut.some((i) => /^the camera cuts off "(Mon|Tue|Wed|Compound|Simple)"/.test(i.message)), JSON.stringify(issues));
 });
+
+test('check warns when a plain line runs through text, not when it passes under it or the text has a card', { skip, timeout: 120000 }, async (t) => {
+  const p = project(t, {}, {
+    // A house wall through a temperature, as an agent drew it.
+    wall: `s.text('50 °C', { x: 960, y: 540, size: 56, at: 0 });
+    s.line([[960, 300], [960, 800]], { width: 4, at: 0 });`,
+    // An axis just under its label.
+    under: `s.text('time', { x: 960, y: 500, size: 48, at: 0 });
+    s.line([[700, 524], [1220, 524]], { at: 0 });`,
+    // A label on a card of its own, drawn after the line.
+    card: `s.line([[700, 540], [1220, 540]], { at: 0 });
+    s.text('on top', { x: 960, y: 540, size: 48, bg: true, at: 0 });`,
+    // A dashed line is drawn in gaps, and is left out.
+    dashed: `s.text('between', { x: 960, y: 540, size: 48, at: 0 });
+    s.line([[700, 540], [1220, 540]], { dashed: true, at: 0 });`,
+  });
+  const issues = await check(p);
+  assert.deepEqual(messages(issues, 'wall', 'crosses'), ['the 1st s.line from 960,300 crosses the text "50 °C"; move the text off the line, or give it a card with bg: true']);
+  for (const id of ['under', 'card', 'dashed']) assert.deepEqual(messages(issues, id, 'crosses'), [], id);
+});

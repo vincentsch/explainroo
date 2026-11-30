@@ -1205,7 +1205,7 @@ export class Engine {
         for (const f of stickersOverPictures(laid.draw.shapes, solid, W, H)) once(`sticker:${sc.id}:${f.key}`, () => add('warn', sc.id, t, f.message));
         for (const f of shapeOverlaps(laid.draw.shapes)) once(`shapes:${sc.id}:${f.key}`, () => add('warn', sc.id, t, f.message));
         for (const f of textsIntoShapes(solid, laid.draw.shapes)) once(`shapes:${sc.id}:${f.key}`, () => add('warn', sc.id, t, f.message));
-        for (const f of linesOverText(laid.draw.strokes, solid)) once(`line:${sc.id}:${f.key}`, () => add('warn', sc.id, t, f.message));
+        for (const f of linesOverText([...laid.draw.strokes, ...(laid.draw.lines ?? [])], solid)) once(`line:${sc.id}:${f.key}`, () => add('warn', sc.id, t, f.message));
         for (const f of labelsIntoShapes(laid.draw.strokes, solid, laid.draw.shapes)) once(`label:${sc.id}:${f.key}`, () => add('warn', sc.id, t, f.message));
         for (const f of arrowsThroughShapes(laid.draw.strokes, laid.draw.shapes)) once(`through:${sc.id}:${f.key}`, () => add('warn', sc.id, t, f.message));
         // The box of a drawing counts in the frame like text: off the frame,
@@ -1891,7 +1891,7 @@ function thumbDiff(a, b) {
 }
 
 function drawLog() {
-  return { shapes: [], strokes: [], lives: [], partial: [], shown: 0, order: 0 };
+  return { shapes: [], strokes: [], lines: [], lives: [], partial: [], shown: 0, order: 0 };
 }
 
 const SHAPE_NAMES = { box: 'box', icon: 'icon', image: 'image', code: 'code window', terminal: 'terminal', card: 'card', sticker: 'sticker', drawing: 'drawing', three: '3D scene', footage: 'recording' };
@@ -1986,9 +1986,14 @@ export function linesOverText(strokes, texts) {
       if (tx.block || !tx.settled || (line.serial !== undefined && tx.owner === line.serial)) continue;
       if (line.target && tx.x0 >= line.target.x0 - 2 && tx.y0 >= line.target.y0 - 2 && tx.x1 <= line.target.x1 + 2 && tx.y1 <= line.target.y1 + 2) continue;
       if (tx.order > line.order && (tx.bg || tx.ui)) continue;
-      if (!crosses(line.points, tx)) continue;
+      // A plain line counts where it runs through the letters, not where it
+      // passes just under them, like an axis under its labels.
+      const plain = line.kind === 'line';
+      if (plain && (tx.bg || tx.ui || tx.chart)) continue;
+      if (!crosses(line.points, tx, plain ? Math.max(2, (tx.size ?? 0) * 0.3) : 2)) continue;
       const label = tx.text.length > 40 ? tx.text.slice(0, 37) + '...' : tx.text;
-      const advice = line.kind === 'arrow' ? 'move the text, or let the arrow start or end somewhere else' : 'mark a box that holds both, like s.annotate({ x, y, w, h }), or move the text';
+      const advice = line.kind === 'arrow' ? 'move the text, or let the arrow start or end somewhere else'
+        : plain ? 'move the text off the line, or give it a card with bg: true' : 'mark a box that holds both, like s.annotate({ x, y, w, h }), or move the text';
       found.push({ key: `${line.name}|${tx.text}`, message: `${line.name} crosses the text "${label}"; ${advice}` });
     }
   }

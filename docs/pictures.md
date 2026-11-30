@@ -18,8 +18,14 @@ the worked example after them are how you get there.
   the voice is saying as text.
 - **Few things at once.** At most five or six elements. Take things off the
   screen with `out` before the next idea.
-- **Big and readable.** Titles 80 to 110 px, labels 40 to 56 px, small text
-  at least 32 px on a 1920 x 1080 canvas. Stay inside `s.safe`.
+- **Big enough for a phone.** Most people watch on a phone, also a 16:9
+  video, which a phone held upright shows at a fifth of its size. On a
+  1920 x 1080 canvas: titles 96 to 120 px, labels 52 to 64 px, small text 44 px
+  or more, lines `width: 6` or more. The subject of a scene fills at least a
+  third of the frame. Stay inside `s.safe`.
+- **One focal point at a time.** What the voice names now is the biggest or
+  brightest thing on screen. What came before steps back, smaller, in
+  `'muted'`, or out with `out`. A diagram with ten labels at once has none.
 - **Same meaning, same color.** Give each thing one color and one place and
   keep them. Use the accent color for the one thing that matters most.
 - **Real examples.** A command you can run, a number with its source or a
@@ -93,7 +99,14 @@ comes on "different".
   the next thing comes. Let the picture hold after the last sentence of a
   scene, so it lands before the cut.
 - **One thing matters most.** It is the biggest and gets the accent color.
-  The rest is smaller and quieter.
+  The rest is smaller and quieter. The number that is the point is never
+  the size of a label like "fan".
+- **A diagram that builds, framed part by part.** When the voice walks
+  through the parts of a picture that stays, bring the camera to each part as
+  it is named, then pull back to the whole:
+  `s.camera([{ at: 'fan', x: fan.x, y: fan.y, zoom: 1.8 }, { at: 'compressor', x: comp.x, y: comp.y, zoom: 1.8 }, { at: 'whole', x: s.cx, y: s.cy, zoom: 1 }])`,
+  with the boxes the elements return. A part close up is big enough to read;
+  the whole is the payoff.
 - **An ending that answers the opening.** The last scene comes back to the
   first question and shows the answer in one picture.
 
@@ -106,7 +119,7 @@ what fails before you render:
 1. Hook: does the first frame show what the video is about with a picture, and do the first two seconds give a reason to keep watching?
 2. Pictures: does each frame show what its sentence says, with a diagram, a number, a real screen or an object, and not a card that repeats the words?
 3. Variety: do the scenes look different from each other, with a new layout when the idea changes?
-4. Phone: can every word be read on a phone, with one clear thing to look at in each frame?
+4. Phone: can you read every label in the sheet, and is the one thing each frame is about the biggest or brightest in it?
 5. Ending: does the last frame show the main point, the answer to the opening?
 
 ## Layouts that work

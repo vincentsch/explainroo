@@ -419,7 +419,11 @@ export async function main(argv) {
         const marked = r.marked.length ? `, ${r.marked.length} marked "camera moving" or "drawing in" under the frame` : '';
         const checklist = project.config.footage ? FOOTAGE_CHECKLIST : SHEET_CHECKLIST;
         const asks = checklist.map((q, i) => `  ${i + 1}. ${q}`).join('\n');
-        print(`${r.file} (${r.frames} frames${marked})\n\nOpen it and look at it like a viewer. Its frames are small, so judge the size of text on a full-size still. Fix what fails before you render:\n${asks}`, { ...r, checklist });
+        // A wide frame of the sheet is about the size a phone held upright shows it.
+        const size = r.wide
+          ? 'Its frames are about the size a phone held upright shows a wide video, so a label you can\'t read here is too small there; "check --view-width 360" measures it'
+          : 'Its frames are smaller than a phone shows them, so judge the size of small text on a full-size still';
+        print(`${r.file} (${r.frames} frames${marked})\n\nOpen it and look at it like a viewer. ${size}. Fix what fails before you render:\n${asks}`, { ...r, checklist });
         return 0;
       }
       case 'check': {

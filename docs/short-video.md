@@ -40,6 +40,9 @@ gets, which is the video without the watermark.
   frame. The first spoken line names the stakes or the question. No greeting
   and no setup.
 - **Bold captions** sit in the safe area, two to four words at a time.
+- **Big pictures.** A phone shows the tall frame at about a third of its
+  size, under the app's buttons. The subject fills at least half of the
+  content area; labels are 56 px or more and lines `width: 8` or more.
 - **The picture changes at least every 2 seconds.** A second hook halfway,
   like "Here's the good part", keeps people watching. These count as a
   change:
