@@ -304,21 +304,28 @@ test('init with several takes joins them on one clock, to the frame and the samp
     return { text: 'Hello.', words: [{ text: 'Hello.', start: 0.2, end: 0.6 }] };
   };
   const target = path.join(dir, 'takes');
-  const r = await createFootageProject(target, [a, b, c], { transcribe });
+  const logs = [];
+  const r = await createFootageProject(target, [a, b, c], { transcribe, log: (m) => logs.push(m) });
+  // Each take made on its own and joined by copy, without the fallback.
+  assert.equal(logs.filter((m) => /^making a working copy of take/.test(m)).length, 3);
+  assert.ok(!logs.some((m) => /once more/.test(m)), logs.join('\n'));
   assert.deepEqual(r.takes, [{ file: 'a.mp4', from: 0, to: 3 }, { file: 'b.mov', from: 3, to: 5 }, { file: 'c.mp4', from: 5, to: 7 }]);
-  assert.equal(r.config.fps, 25);
+  // Four of the seven seconds are at 30 fps, and b is the largest.
+  assert.deepEqual([r.config.fps, r.format.size], [30, [640, 360]]);
   // A piece for each take, and a scene in each.
   assert.deepEqual(pieces.map((x) => Math.round(x * 100) / 100), [3, 2, 2]);
   const script = fs.readFileSync(path.join(target, 'script.md'), 'utf8');
   assert.equal((script.match(/^## /gm) || []).length, 3);
   assert.match(script, /> take 2 of 3: b\.mov, from 3\.000 s/);
   assert.ok(r.takeNotes.some((n) => /c\.mp4 is 320x240, another shape than the first, so it sits in the middle on black/.test(n)), r.takeNotes.join('\n'));
-  // Exactly 175 frames, and 1920 samples a frame.
+  // Exactly 210 frames, and 1600 samples a frame.
   const streams = (await probe(path.join(target, 'assets/footage.mov'))).streams;
   const v = streams.find((x) => x.codec_type === 'video');
   const s = streams.find((x) => x.codec_type === 'audio');
-  assert.deepEqual([v.width, v.height, Number(v.nb_frames)], [320, 180, 175]);
-  assert.equal(Number(s.duration_ts ?? Math.round(Number(s.duration) * 48000)), 175 * 1920);
+  assert.deepEqual([v.width, v.height, Number(v.nb_frames)], [640, 360, 210]);
+  assert.equal(Math.round(Number(s.duration_ts) * Number(s.sample_rate) * Number(s.time_base.split('/')[0]) / Number(s.time_base.split('/')[1])), 210 * 1600);
+  // Nothing of the takes' own copies is left next to it.
+  assert.deepEqual(fs.readdirSync(path.join(target, 'assets')).sort(), ['footage.mov', 'footage.takes.json', 'footage.words-en.json']);
   const kept = JSON.parse(fs.readFileSync(path.join(target, 'assets/footage.takes.json'), 'utf8'));
   assert.equal(kept.takes.length, 3);
   // A short from 2 to 6 s keeps the three takes in it, from its own start, and hears nothing again.
@@ -330,4 +337,23 @@ test('init with several takes joins them on one clock, to the frame and the samp
   await assert.rejects(createFootageProject(path.join(dir, 'mixed'), [a, tall], { transcribe }), /tall\.mp4 is tall and a\.mp4 is wide/);
   await assert.rejects(createFootageProject(path.join(dir, 'cut'), [a, b], { from: 1, to: 2, transcribe }), /--from and --to cut a stretch of one recording/);
   assert.ok(!fs.existsSync(path.join(dir, 'mixed', 'assets', 'footage.mov')));
+});
+
+test('each take is leveled on its own, and a take without words keeps the gain of the take before it', { timeout: 120000 }, async (t) => {
+  const { footageSpeech } = await import('../src/footage.js');
+  const { readWav } = await import('../src/wav.js');
+  const dir = temp(t);
+  // Two seconds of tone 20 dB under speech, then two of quiet noise, then two of tone 10 dB louder.
+  const file = path.join(dir, 'takes.wav');
+  await ffmpeg(['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=f=300:d=2:sample_rate=48000,volume=-40dB', '-f', 'lavfi', '-i', 'anoisesrc=d=2:a=0.003:r=48000',
+    '-f', 'lavfi', '-i', 'sine=f=300:d=2:sample_rate=48000,volume=-30dB', '-filter_complex', '[0:a][1:a][2:a]concat=n=3:v=0:a=1', '-c:a', 'pcm_s16le', file]);
+  const rms = (x) => Math.sqrt(x.reduce((n, v) => n + v * v, 0) / x.length);
+  const before = readWav(file).samples;
+  const { samples } = await footageSpeech(file, path.join(dir, 'speech.wav'), [2, 4], [1]);
+  assert.equal(samples.length, before.length);
+  const part = (x, k) => x.subarray(k * 96000 + 4800, (k + 1) * 96000 - 4800);
+  const db = (k) => 20 * Math.log10(rms(part(samples, k)) / rms(part(before, k)));
+  // The tones end up equally loud; the noise gets the first tone's gain, not a speech level.
+  assert.ok(Math.abs(20 * Math.log10(rms(part(samples, 0)) / rms(part(samples, 2)))) < 1, `${db(0)} ${db(2)}`);
+  assert.ok(Math.abs(db(1) - db(0)) < 1, `the noise got ${db(1).toFixed(1)} dB, the take before it ${db(0).toFixed(1)} dB`);
 });

@@ -142,39 +142,88 @@ export function takeFrames(info, fps) {
   return Math.max(1, Math.floor(info.duration * fps + 0.01));
 }
 
-// The working copy of several takes, one after the other, at `fps` and the
-// size of the first. Each take is cut to whole frames, its picture held on its
+// The frame rate and size of the working copy of several takes: the rate most
+// of their seconds have, and the size of the largest take, at most 1920 on its
+// long side. Each takes the rate and size of the first when they tie.
+export function takesFormat(infos) {
+  const seconds = new Map();
+  for (const i of infos) seconds.set(i.fps, (seconds.get(i.fps) ?? 0) + i.duration);
+  const fps = [...seconds].reduce((best, x) => (x[1] > best[1] + 1e-9 ? x : best))[0];
+  const largest = infos.reduce((best, i) => (Math.max(i.width, i.height) > Math.max(best.width, best.height) ? i : best));
+  return { fps, size: workingSize(largest) };
+}
+
+// The working copy of several takes, one after the other, at `fps` and `size`.
+// Each take is made on its own, cut to whole frames, its picture held on its
 // last frame and its sound padded with silence or cut to that same length, so
 // picture and sound start together in every take; a take of another shape
-// sits in the middle on black. One encode, like makeWorkingCopy's. Returns the
-// note of an HDR take that couldn't be tone mapped, and each take's span.
-export async function makeTakesCopy(takes, dest, { fps, log = () => {} }) {
-  const [W, H] = workingSize(takes[0].info);
+// sits in the middle on black. The takes are then joined without encoding
+// again, and the join is counted: frames and samples must add up, or the
+// takes are made again in one run, which is exact too but needs more memory.
+// Returns the note of an HDR take that couldn't be tone mapped, and each
+// take's span.
+export async function makeTakesCopy(takes, dest, { fps, size, log = () => {} }) {
+  const [W, H] = size ?? workingSize(takes[0].info);
   let note = null;
   let at = 0;
   const spans = [];
-  const graph = takes.map(({ info }, k) => {
+  const counts = [];
+  const chains = takes.map(({ info }, k) => {
     const frames = takeFrames(info, fps);
+    counts.push(frames);
     spans.push({ from: at / fps, to: (at + frames) / fps });
     at += frames;
     const tone = info.hdr && hasZscale() ? 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,' : '';
     if (info.hdr && !tone) note = 'a take is HDR, and this ffmpeg has no zscale to bring it to normal brightness, so its colours may look flat';
     const convert = info.hdr ? '' : `${info.bt601 ? ':in_color_matrix=bt601' : ''}${info.fullRange ? ':in_range=pc' : ''}:out_color_matrix=bt709:out_range=tv`;
     // Counted, not timed: exactly `frames` pictures and frames * 48000 / fps samples.
-    return `[${k}:v:0]${tone}fps=${fps}:start_time=0,tpad=stop_mode=clone:stop=-1,trim=end_frame=${frames},setpts=PTS-STARTPTS,`
-      + `scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2${convert},pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p[v${k}];`
-      + `[${k}:a:0]aresample=async=1:first_pts=0,aformat=sample_rates=${FOOTAGE_RATE}:channel_layouts=stereo,apad,atrim=end_sample=${(frames * FOOTAGE_RATE) / fps},asetpts=PTS-STARTPTS[a${k}]`;
+    return {
+      video: `${tone}fps=${fps}:start_time=0,tpad=stop_mode=clone:stop=-1,trim=end_frame=${frames},setpts=PTS-STARTPTS,`
+        + `scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2${convert},pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p`,
+      audio: `aresample=async=1:first_pts=0,aformat=sample_rates=${FOOTAGE_RATE}:channel_layouts=stereo,apad,atrim=end_sample=${(frames * FOOTAGE_RATE) / fps},asetpts=PTS-STARTPTS`,
+    };
   });
-  const joined = `${takes.map((_, k) => `[v${k}][a${k}]`).join('')}concat=n=${takes.length}:v=1:a=1[v][a]`;
-  log(`making a working copy of ${takes.length} takes at ${fps} frames a second`);
-  const temp = `${dest}.partial${path.extname(dest)}`;
-  await ffmpeg(['-loglevel', 'error', '-y', ...takes.flatMap((t) => ['-i', t.file]), '-filter_complex', [...graph, joined].join(';'),
-    '-map', '[v]', '-map', '[a]', '-map_metadata', '-1', '-map_chapters', '-1', '-r', String(fps),
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-bf', '0', '-g', String(fps), '-keyint_min', String(fps),
+  const encode = ['-r', String(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-bf', '0', '-g', String(fps), '-keyint_min', String(fps),
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
-    '-c:a', 'pcm_s16le', '-ar', String(FOOTAGE_RATE), '-ac', '2', '-avoid_negative_ts', 'make_zero', temp]);
+    '-c:a', 'pcm_s16le', '-ar', String(FOOTAGE_RATE), '-ac', '2', '-avoid_negative_ts', 'make_zero'];
+  const temp = `${dest}.partial${path.extname(dest)}`;
+  const parts = fs.mkdtempSync(path.join(path.dirname(dest), '.takes-'));
+  try {
+    for (const [k, t] of takes.entries()) {
+      log(`making a working copy of take ${k + 1} of ${takes.length}, ${path.basename(t.file)}, at ${fps} frames a second`);
+      await ffmpeg(['-loglevel', 'error', '-y', '-i', t.file, '-filter_complex', `[0:v:0]${chains[k].video}[v];[0:a:0]${chains[k].audio}[a]`,
+        '-map', '[v]', '-map', '[a]', '-map_metadata', '-1', '-map_chapters', '-1', ...encode, path.join(parts, `${k}.mov`)]);
+    }
+    // Each take's length in the list, from its end on the frame grid, so no rounding adds up.
+    const us = (frames) => Math.round((frames * 1e6) / fps);
+    let done = 0;
+    const list = counts.map((n, k) => {
+      const line = `file '${k}.mov'\nduration ${((us(done + n) - us(done)) / 1e6).toFixed(6)}\n`;
+      done += n;
+      return line;
+    }).join('');
+    fs.writeFileSync(path.join(parts, 'takes.txt'), list);
+    await ffmpeg(['-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', path.join(parts, 'takes.txt'), '-map', '0', '-c', 'copy', '-map_metadata', '-1', '-map_chapters', '-1', temp]);
+    if (!await counted(temp, at, (at * FOOTAGE_RATE) / fps)) {
+      log('joining the takes once more, in one run');
+      await ffmpeg(['-loglevel', 'error', '-y', ...takes.flatMap((t) => ['-i', t.file]), '-filter_complex',
+        [...chains.map((c, k) => `[${k}:v:0]${c.video}[v${k}];[${k}:a:0]${c.audio}[a${k}]`), `${takes.map((_, k) => `[v${k}][a${k}]`).join('')}concat=n=${takes.length}:v=1:a=1[v][a]`].join(';'),
+        '-map', '[v]', '-map', '[a]', '-map_metadata', '-1', '-map_chapters', '-1', ...encode, temp]);
+    }
+  } finally {
+    fs.rmSync(parts, { recursive: true, force: true });
+  }
   fs.renameSync(temp, dest);
   return { note, spans: spans.map((x) => ({ from: round(x.from), to: round(x.to) })) };
+}
+
+// Whether a working copy has exactly `frames` pictures and `samples` samples of sound.
+async function counted(file, frames, samples) {
+  const streams = (await probe(file)).streams;
+  const v = streams.find((x) => x.codec_type === 'video');
+  const a = streams.find((x) => x.codec_type === 'audio');
+  const sound = Number(a?.duration_ts) * rate(a?.time_base) * Number(a?.sample_rate);
+  return Number(v?.nb_frames) === frames && Math.round(sound) === samples;
 }
 
 // The takes of a working copy, kept next to it: each take's file name and its
@@ -427,7 +476,10 @@ export function unheardStretches(words, quiet, duration) {
 // The sound of the working copy as one track at 48 kHz, brought to the level of
 // the narration once, for the whole take, with a high-pass for rumble. Scenes
 // are slices of it, so the level never steps between them.
-export async function footageSpeech(file, out, edges = []) {
+// With takes, `edges` are where they meet, and `quiet` the takes without words,
+// like B-roll, which keep their room noise as quiet as it was: they get the
+// gain of the take before them, or after.
+export async function footageSpeech(file, out, edges = [], quiet = []) {
   if (fs.existsSync(out)) return readWav(out);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const raw = `${out}.raw.wav`;
@@ -441,17 +493,30 @@ export async function footageSpeech(file, out, edges = []) {
       // own, cut at the sample where it starts.
       const cuts = [0, ...edges.map((e) => Math.round(e * FOOTAGE_RATE)), Infinity];
       const all = [];
+      const gains = [];
       for (let k = 0; k + 1 < cuts.length; k++) {
         const piece = `${out}.take${k}.wav`;
         parts.push(piece, `${piece}.level.wav`);
         await ffmpeg(['-loglevel', 'error', '-y', '-i', raw, '-af', `atrim=start_sample=${cuts[k]}${cuts[k + 1] < Infinity ? `:end_sample=${cuts[k + 1]}` : ''},asetpts=PTS-STARTPTS`, '-c:a', 'pcm_s16le', piece]);
         const { samples } = readWav(piece);
-        const leveled = samples.length / FOOTAGE_RATE >= 0.4 ? (await normalizeLoudness(piece, `${piece}.level.wav`, SPEECH_LUFS, FOOTAGE_RATE), readWav(`${piece}.level.wav`).samples) : samples;
+        if (quiet.includes(k) || samples.length / FOOTAGE_RATE < 0.4) {
+          all.push(samples);
+          gains.push(null);
+          continue;
+        }
+        const { inputI } = await normalizeLoudness(piece, `${piece}.level.wav`, SPEECH_LUFS, FOOTAGE_RATE);
+        gains.push(Number.isFinite(inputI) ? SPEECH_LUFS - inputI : 0);
         // The leveled take keeps its length to the sample.
         const exact = new Float32Array(samples.length);
-        exact.set(leveled.subarray(0, samples.length));
+        exact.set(readWav(`${piece}.level.wav`).samples.subarray(0, samples.length));
         all.push(exact);
       }
+      gains.forEach((g, k) => {
+        if (g !== null) return;
+        const near = [...gains.slice(0, k)].reverse().find((x) => x !== null) ?? gains.slice(k + 1).find((x) => x !== null) ?? 0;
+        const times = 10 ** (near / 20);
+        all[k] = all[k].map((v) => Math.max(-1, Math.min(1, v * times)));
+      });
       const total = new Float32Array(all.reduce((n, x) => n + x.length, 0));
       let off = 0;
       for (const x of all) {
@@ -581,7 +646,7 @@ export function takesNotes(takes, infos, heardWords = null) {
     if (k && Math.abs(aspect(i) / aspect(infos[0]) - 1) > 0.02) notes.push(`${takes[k].file} is ${i.width}x${i.height}, another shape than the first, so it sits in the middle on black: a punch-in with s.footage({ zoom }) fills the frame.`);
   }
   for (const t of takes) {
-    if (heardWords && !heardWords.some((w) => w.start >= t.from && w.start < t.to)) notes.push(`The speech model heard no words in ${t.file}. When it is B-roll, a shot without speech, leave it out of the takes and show it over the voice with s.clip ("explainroo docs footage", "B-roll").`);
+    if (heardWords && !heardWords.some((w) => w.start >= t.from && w.start < t.to)) notes.push(`The speech model heard no words in ${t.file}. When it is B-roll, a shot without speech, leave its seconds unused, copy the file into assets/broll/ and show it over the voice with s.clip ("explainroo docs footage", "B-roll"). There is no need to run init again.`);
   }
   return notes;
 }
@@ -755,6 +820,8 @@ export async function createFootageProject(target, input, { title, theme, size, 
   const takeInfos = inputs.length > 1 ? [info, ...await Promise.all(inputs.slice(1).map(footageInfo))] : null;
   const shape = (i) => (i.width > i.height * 1.05 ? 'wide' : i.height > i.width * 1.05 ? 'tall' : 'square');
   const odd = takeInfos?.findIndex((i) => shape(i) !== shape(info) && shape(i) !== 'square' && shape(info) !== 'square');
+  // Several takes play at the rate most of their seconds have, at the size of the largest.
+  const format = takeInfos ? takesFormat(takeInfos) : null;
   if (odd > 0) throw new ProjectError(`${path.basename(inputs[odd])} is ${shape(takeInfos[odd])} and ${path.basename(inputs[0])} is ${shape(info)}. The takes of a project are all wide or all tall. Leave it out of the takes, and show it over the voice with s.clip: copy it into assets/ ("explainroo docs footage", "B-roll").`);
   checkLanguage(language);
   // The long project's own look file comes along, as a file of the short's own.
@@ -773,7 +840,7 @@ export async function createFootageProject(target, input, { title, theme, size, 
   size ||= Math.abs(info.width - info.height) < 8 ? 'square' : info.width > info.height ? '16:9' : 'vertical';
   resolveSize(size);
   title ||= path.basename(target).replace(/[-_]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
-  const config = { title, theme, size, fps: info.fps, footage: 'assets/footage.mov', music: parent?.music === false ? false : true, captions: 'auto', transition: 'cut', camera: 'still', defaults: DEFAULTS_VERSIONS.at(-1), ...(language !== 'en' ? { language } : {}) };
+  const config = { title, theme, size, fps: format?.fps ?? info.fps, footage: 'assets/footage.mov', music: parent?.music === false ? false : true, captions: 'auto', transition: 'cut', camera: 'still', defaults: DEFAULTS_VERSIONS.at(-1), ...(language !== 'en' ? { language } : {}) };
   if (!ownLook) normalizeConfig({ ...config }, '.');
   fs.mkdirSync(path.join(target, 'assets'), { recursive: true });
   if (ownLook) {
@@ -788,7 +855,7 @@ export async function createFootageProject(target, input, { title, theme, size, 
   let note;
   let takes = null;
   if (takeInfos) {
-    const made = await makeTakesCopy(inputs.map((f, k) => ({ file: f, info: takeInfos[k] })), dest, { fps: info.fps, log });
+    const made = await makeTakesCopy(inputs.map((f, k) => ({ file: f, info: takeInfos[k] })), dest, { ...format, log });
     note = made.note;
     takes = made.spans.map((sp, k) => ({ file: path.basename(inputs[k]), ...sp }));
   } else {
@@ -807,7 +874,7 @@ export async function createFootageProject(target, input, { title, theme, size, 
     if (reused) fs.writeFileSync(wordsFile, JSON.stringify({ sha256: hash, ...reused }));
     else if (parent) log(`the words of ${path.basename(parent.dir)} aren't saved for its working copy${parent.language !== language ? ' in this language' : ''}, so the speech model hears the stretch`);
     heard = await footageWords(dest, hash, language, { log, edges: takeEdges(takes), ...(transcribe ? { transcribe } : {}) });
-    script = footageScript(heard.words, Math.min(heard.duration, await pictureSeconds(dest)), info.fps, title, { tight: !!stretch, takes });
+    script = footageScript(heard.words, Math.min(heard.duration, await pictureSeconds(dest)), config.fps, title, { tight: !!stretch, takes });
   } catch (e) {
     // This run's working copy, words and takes go, so init can run again in the same folder.
     fs.rmSync(dest, { force: true });
@@ -820,5 +887,5 @@ export async function createFootageProject(target, input, { title, theme, size, 
   fs.writeFileSync(path.join(target, 'script.md'), script);
   fs.writeFileSync(path.join(target, 'scenes.js'), fs.readFileSync(path.join(root, 'templates', 'footage', 'scenes.js'), 'utf8'));
   fs.writeFileSync(path.join(target, '.gitignore'), 'build/\nout/\n.env\nhistory/private/\nhistory/locks/\n');
-  return { target, config, info, note, heard, stretch, takes, takeNotes: takeInfos ? takesNotes(takes, takeInfos, heard.words) : [], parent: parent?.dir ?? null, scenes: (script.match(/^## /gm) || []).length };
+  return { target, config, info, note, heard, stretch, takes, format, takeNotes: takeInfos ? takesNotes(takes, takeInfos, heard.words) : [], parent: parent?.dir ?? null, scenes: (script.match(/^## /gm) || []).length };
 }

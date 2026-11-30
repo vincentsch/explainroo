@@ -40,7 +40,8 @@ async function flashAndBeep(file, fps, delay = 0, seconds = 6) {
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', file]);
 }
 
-// The times of the white frames of a video, in seconds.
+// The times of the white frames of a video, in seconds: the first of each run,
+// as a flash from another frame rate can last two frames.
 async function flashes(video, fps) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'explainroo-flashes-'));
   try {
@@ -48,9 +49,11 @@ async function flashes(video, fps) {
     await ffmpeg(['-loglevel', 'error', '-i', video, '-vf', 'scale=8:8,format=gray', '-f', 'rawvideo', raw]);
     const bytes = fs.readFileSync(raw);
     const times = [];
+    let white = false;
     for (let f = 0; f * 64 < bytes.length; f++) {
       const mean = bytes.subarray(f * 64, f * 64 + 64).reduce((a, b) => a + b, 0) / 64;
-      if (mean > 128) times.push(f / fps);
+      if (mean > 128 && !white) times.push(f / fps);
+      white = mean > 128;
     }
     return times;
   } finally {
@@ -201,8 +204,8 @@ for (const c of [{ delay: 0, from: 1, to: 5, expected: [0.2, 1.2, 2.4, 3.4] }, {
   });
 }
 
-// Three takes joined: 25 fps, then 30 fps at another size with its sound
-// ending early, then 4:3 on black. The edit takes them out of order, and one
+// Three takes joined: 25 fps, then 30 fps at a larger size with its sound
+// ending early, then 4:3 on black; the copy is at 30 fps and the larger size. The edit takes them out of order, and one
 // scene runs from the first take into the second. Every flash must come with
 // its beep where its span puts it.
 test('a footage project of takes keeps each flash with its beep across the edges of takes, a reorder and a scene over an edge', { skip, timeout: 300000 }, async (t) => {
@@ -229,8 +232,8 @@ test('a footage project of takes keeps each flash with its beep across the edges
   const target = path.join(dir, 'takes');
   await createFootageProject(target, [a, b, c], { transcribe: async () => ({ text: 'Hi.', words: [{ text: 'Hi.', start: 0.1, end: 0.3 }] }) });
   const copy = (await probe(path.join(target, 'assets/footage.mov'))).streams;
-  assert.equal(Number(copy.find((x) => x.codec_type === 'video').nb_frames), 225);
-  fs.writeFileSync(path.join(target, 'video.json'), JSON.stringify({ size: '320x180', fps: 25, footage: 'assets/footage.mov', music: false, sfx: false, captions: false, watermark: false, motionBlur: false, transition: 'cut', camera: 'still', defaults: '0.7' }));
+  assert.deepEqual(['width', 'height', 'nb_frames'].map((k) => Number(copy.find((x) => x.codec_type === 'video')[k])), [480, 270, 270]);
+  fs.writeFileSync(path.join(target, 'video.json'), JSON.stringify({ size: '320x180', fps: 30, footage: 'assets/footage.mov', music: false, sfx: false, captions: false, watermark: false, motionBlur: false, transition: 'cut', camera: 'still', defaults: '0.7' }));
   // Take a: 0.2 to 3.0. Take c: 6.0 to 7.6. Take b: 3.0 to 5.6. Then 2.6 to 3.6, over the edge of a and b.
   fs.writeFileSync(path.join(target, 'script.md'), '# Takes\n\n## a {from=0.2 to=3.0}\n\n## b {from=6.0 to=7.6}\n\n## c {from=3.0 to=5.6}\n\n## d {from=2.6 to=3.6}\n');
   fs.writeFileSync(path.join(target, 'scenes.js'), 'export default {};\n');
@@ -239,13 +242,56 @@ test('a footage project of takes keeps each flash with its beep across the edges
   assert.deepEqual(voices.d.footage.seams, [{ at: 3, take: 2, takes: 3, before: 'a.mp4', after: 'b.mov' }]);
   const r = await render(project, { workers: 2 });
   const video = r.file ?? path.join(target, 'out/video.mp4');
-  const seen = await flashes(video, 25);
+  const seen = await flashes(video, 30);
   const heard = await beeps(video);
   // a: 0.4, 1.2, 2.2 at 0.2, 1.0, 2.0. b (take c from 6.0): 6.4, 7.2 at 3.2, 4.0.
   // c (take b from 3.0, at 4.4): 3.4, 4.2, 5.2 at 4.8, 5.6, 6.6. d (at 7.0): 3.4 at 7.8.
   const expected = [0.2, 1.0, 2.0, 3.2, 4.0, 4.8, 5.6, 6.6, 7.8];
   assert.equal(seen.length, expected.length, `flashes at ${seen}`);
-  seen.forEach((x, i) => assert.ok(Math.abs(x - expected[i]) <= 1 / 25 + 0.002, `flash ${i + 1} at ${x.toFixed(3)} s, where its span puts it at ${expected[i]} s`));
+  seen.forEach((x, i) => assert.ok(Math.abs(x - expected[i]) <= 1 / 30 + 0.002, `flash ${i + 1} at ${x.toFixed(3)} s, where its span puts it at ${expected[i]} s`));
   assert.equal(heard.length, expected.length, `beeps at ${heard}`);
-  seen.forEach((x, i) => assert.ok(Math.abs(x - heard[i]) <= 1 / 25 + 0.002, `flash ${x.toFixed(3)} s and beep ${heard[i].toFixed(3)} s are not together, within a frame`));
+  seen.forEach((x, i) => assert.ok(Math.abs(x - heard[i]) <= 1 / 30 + 0.002, `flash ${x.toFixed(3)} s and beep ${heard[i].toFixed(3)} s are not together, within a frame`));
+});
+
+// B-roll over the recording: a clip shows the colours of the file, as the
+// recording does, with "defaults": "0.10". Before, BT.709 reds came out darker.
+test('a clip shows the colours of its file, as the recording does', { skip, timeout: 300000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'explainroo-clip-colour-'));
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'explainroo-footage-cache-'));
+  const before = process.env.EXPLAINROO_CACHE;
+  process.env.EXPLAINROO_CACHE = cache;
+  t.after(() => {
+    if (before === undefined) delete process.env.EXPLAINROO_CACHE;
+    else process.env.EXPLAINROO_CACHE = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(cache, { recursive: true, force: true });
+  });
+  const colours = [[200, 50, 50], [46, 139, 87], [224, 172, 150]];
+  const hex = (c) => '0x' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+  const bars = async (file, size) => ffmpeg(['-loglevel', 'error', '-y',
+    ...colours.flatMap((c) => ['-f', 'lavfi', '-i', `color=c=${hex(c)}:s=${size}:r=25:d=2`]),
+    '-f', 'lavfi', '-i', 'sine=f=440:d=2:sample_rate=48000',
+    '-filter_complex', '[0:v][1:v][2:v]hstack=3,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]', '-map', '[v]', '-map', '3:a',
+    '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-c:v', 'libx264', '-c:a', 'aac', '-shortest', file]);
+  // The recording is grey; the B-roll, HD as a phone films it, has the bars.
+  const source = path.join(dir, 'grey.mp4');
+  await ffmpeg(['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=gray:s=960x360:r=25:d=2', '-f', 'lavfi', '-i', 'sine=f=440:d=2:sample_rate=48000', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', source]);
+  fs.mkdirSync(path.join(dir, 'assets/broll'), { recursive: true });
+  await bars(path.join(dir, 'assets/broll/bars.mp4'), '640x720');
+  await makeWorkingCopy(source, path.join(dir, 'assets/footage.mov'), await footageInfo(source));
+  fs.writeFileSync(path.join(dir, 'video.json'), JSON.stringify({ size: '960x360', fps: 25, footage: 'assets/footage.mov', music: false, sfx: false, captions: false, watermark: false, transition: 'cut', defaults: '0.10' }));
+  fs.writeFileSync(path.join(dir, 'script.md'), '# Colours\n\n## a {from=0 to=1.5}\n');
+  fs.writeFileSync(path.join(dir, 'scenes.js'), "export default { a(s) { s.footage(); s.clip('assets/broll/bars.mp4', { full: true, at: 0, enter: 'none' }); } };\n");
+  const project = loadProject(dir);
+  await synthesize(project, { transcribe: async () => ({ text: '', words: [] }) });
+  const { stills } = await import('../src/qa.js');
+  const [shot] = await stills(project, ['a@0.5']);
+  const raw = path.join(dir, 'still.rgb');
+  await ffmpeg(['-loglevel', 'error', '-i', shot.file, '-f', 'rawvideo', '-pix_fmt', 'rgb24', raw]);
+  const bytes = fs.readFileSync(raw);
+  colours.forEach((c, i) => {
+    const at = (180 * 960 + 160 + i * 320) * 3;
+    const seen = [...bytes.subarray(at, at + 3)];
+    assert.ok(seen.every((v, k) => Math.abs(v - c[k]) <= 6), `bar ${i + 1} of the clip should be ${c}, and it is ${seen}`);
+  });
 });

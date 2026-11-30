@@ -345,7 +345,7 @@ export async function main(argv) {
         // How long the voice speaks, and the narration with its pauses. A recording has its pauses in it.
         // A scene of a footage project is a span of the recording.
         const span = (r) => voices[r.scene].footage;
-        const length = (r) => (span(r) ? `${span(r).from.toFixed(2).padStart(7)} to ${span(r).to.toFixed(2).padStart(7)} s of the recording (${r.voice.toFixed(1)} s)`
+        const length = (r) => (span(r) ? `${span(r).from.toFixed(2).padStart(7)} to ${span(r).to.toFixed(2).padStart(7)} s of the recording (${r.voice.toFixed(1)} s${span(r).take ? `, take ${span(r).take}` : ''})`
           : recorded ? `${r.voice.toFixed(1).padStart(5)} s of the recording` : `${r.narration.toFixed(1).padStart(5)} s of narration (${r.voice.toFixed(1)} s with pauses)`);
         const mismatch = recorded && rows.some((r) => r.confirmed < 0.85)
           ? `\nThe recording does not match ${scriptName(project)} in those scenes. Make ${scriptName(project)} say what was actually said.` : '';
@@ -1008,12 +1008,12 @@ async function initFootage(pos, flags, print, log) {
   const input = inputs[0];
   const source = parent ? `the recording of ${path.basename(parent)}` : path.basename(input);
   const what = inputs.length > 1
-    ? `${inputs.length} takes, one after the other:\n${takes.map((t, k) => `  ${takeLabel(t, k, takes.length)}: ${(t.to - t.from).toFixed(1)} s, at ${t.from.toFixed(3)} to ${t.to.toFixed(3)} s`).join('\n')}\nThe takes play at ${info.fps} frames a second, at the size of the first.${r.takeNotes.map((n) => `\n${n}`).join('')}`
+    ? `${inputs.length} takes, one after the other:\n${takes.map((t, k) => `  ${takeLabel(t, k, takes.length)}: ${(t.to - t.from).toFixed(1)} s, at ${t.from.toFixed(3)} to ${t.to.toFixed(3)} s`).join('\n')}\nThe takes play at ${r.format.fps} frames a second and ${r.format.size.join('x')}, the rate of most of their seconds and the size of the largest.${r.takeNotes.map((n) => `\n${n}`).join('')}`
     : stretch
     ? `${source}: ${stretch.from.toFixed(2)} to ${stretch.to.toFixed(2)} s of it (${(stretch.to - stretch.from).toFixed(1)} s), with its long pauses cut${parent ? `, and its words, language, look${takes ? ` and ${takes.length} takes` : ''}` : ''}`
     : `${source}: ${info.duration.toFixed(1)} s, ${info.width}x${info.height}, ${info.sourceFps} frames a second${info.hdr ? ', HDR' : ''}`;
   const unheard = heard.unheard.length ? `\nThe speech model heard no words in ${heard.unheard.map(([a, b]) => `${a.toFixed(1)} to ${b.toFixed(1)} s`).join(', ')}, where there is sound. Listen there: it may be music, noise, or speech that was missed.` : '';
-  print(`created ${target} from ${what}\nassets/footage.mov is the working copy at ${info.fps} frames a second${note ? `; ${note}` : ''}.\nscript.md has ${scenes} scene${scenes === 1 ? '' : 's'}, each a span of the recording with the words that were said.${stretch ? '' : ' The project plays as it is.'}${unheard}\nnext: run "${selfCommand()} voice ${dir}", then look at it with "${selfCommand()} sheet ${dir}". Cut what isn't needed in script.md, and put graphics on the words in scenes.js ("${selfCommand()} docs footage").`,
+  print(`created ${target} from ${what}\nassets/footage.mov is the working copy at ${r.config.fps} frames a second${note ? `; ${note}` : ''}.\nscript.md has ${scenes} scene${scenes === 1 ? '' : 's'}, each a span of the recording with the words that were said.${stretch ? '' : ' The project plays as it is.'}${unheard}\nnext: run "${selfCommand()} voice ${dir}", then look at it with "${selfCommand()} sheet ${dir}". Cut what isn't needed in script.md, and put graphics on the words in scenes.js ("${selfCommand()} docs footage").`,
     { dir: target, footage: { file: input, ...info }, scenes, unheard: heard.unheard, ...(stretch ? { stretch } : {}), ...(parent ? { parent } : {}), ...(takes ? { takes, notes: r.takeNotes } : {}) });
   return 0;
 }

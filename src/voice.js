@@ -827,11 +827,15 @@ async function footageSource(project, { log, transcribe }) {
   const sha = fileHash(file, path.join(project.paths.build, 'footage', 'hash.json'));
   // Where one take ends and the next starts, when the recording is several.
   const takes = readTakes(file, sha);
-  const edges = takeEdges(takes);
+  // On the frame grid, as the takes were joined.
+  const fps = project.config.fps;
+  const edges = takeEdges(takes).map((e) => Math.round(e * fps) / fps);
   const heard = await footageWords(file, sha, project.config.language, { log, transcribe, edges });
+  // Takes without words, like B-roll, aren't leveled as speech.
+  const quiet = (takes ?? []).map((t, k) => (heard.words.some((w) => w.start >= t.from && w.start < t.to) ? null : k)).filter((k) => k !== null);
   // The leveled take is read only when a scene is made, not when every scene is kept.
   let speech = null;
-  const sound = async () => (speech ??= await footageSpeech(file, path.join(project.paths.build, 'footage', `${sha.slice(0, 16)}-speech.wav`), edges));
+  const sound = async () => (speech ??= await footageSpeech(file, path.join(project.paths.build, 'footage', `${sha.slice(0, 16)}-speech${quiet.length ? `-quiet${quiet.join('-')}` : ''}.wav`), edges, quiet));
   // Where picture and sound both end.
   const end = Math.min(heard.duration, await pictureSeconds(file));
   return { file, info, sha, heard, sound, end, edges, takes };
@@ -928,7 +932,8 @@ async function footageScene(project, scene, hash, footage, join, key) {
       before: gridBefore(w, i > 0 ? all[i - 1].end : 0),
       after: gridAfter(w, i < all.length - 1 ? all[i + 1].start : Infinity),
     }));
-  // Where the span runs from one take into the next, for check.
+  // The take the span starts in, and where it runs from one take into the next, for check.
+  const take = footage.takes ? footage.takes.findIndex((t) => Math.round(t.to * fps) > f0) + 1 : 0;
   const seams = seamsIn(footage, scene, fps).map((at) => {
     const k = footage.takes.findIndex((t) => Math.abs(t.from - at) < 0.5 / fps);
     return { at: round(at), take: k + 1, takes: footage.takes.length, before: footage.takes[k - 1].file, after: footage.takes[k].file };
@@ -937,7 +942,7 @@ async function footageScene(project, scene, hash, footage, join, key) {
   writeWav(files.wav, samples, sr);
   const info = {
     hash, speech: speechHash(scene, null, config, key), check: CHECK, id: scene.id, duration: round(duration),
-    footage: { from: round(start), to: round(f1 / fps), frames: f1 - f0, ...(edges.length ? { edges } : {}), ...(seams.length ? { seams } : {}) },
+    footage: { from: round(start), to: round(f1 / fps), frames: f1 - f0, ...(take ? { take } : {}), ...(edges.length ? { edges } : {}), ...(seams.length ? { seams } : {}) },
     words: units.map((u, i) => ({ text: u.display, spoken: u.spoken, start: round(aligned.words[i].start), end: round(aligned.words[i].end), matched: aligned.words[i].matched, ...(aligned.words[i].estimated ? { estimated: true } : {}) })),
     marks: Object.fromEntries(Object.entries(resolveMarks(scene.units, wordTimes)).map(([k, v]) => [k, round(v)])),
     chunks: units.length ? [{ start: 0, end: round(duration), text: scene.spoken }] : [],
