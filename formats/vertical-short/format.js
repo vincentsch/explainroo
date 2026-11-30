@@ -143,9 +143,9 @@ export function beats(s, items, { y = s.safe.y + s.safe.h * 0.55 } = {}) {
   });
 }
 
-// One fact on a tilted sticker, like "*20%*". It keeps clear of the hook title
-// and of the pictures that hookFrame() and beats() drew before it while both
-// show, so call it after them. It goes to the free place nearest to x and y,
+// One fact on a tilted sticker, like "*20%*". It keeps clear of the hook title,
+// of the pictures that hookFrame() and beats() drew before it and of earlier
+// facts while both show, so call it after them. It goes to the free place nearest to x and y,
 // and gets smaller where it needs to, so it stays in s.safe at the zoom of the
 // scene's punch(). Where no place is free, it stays at x and y, and check
 // says what it covers.
@@ -200,6 +200,9 @@ export function fact(s, text, { at, x = s.cx + s.safe.w * 0.24, y = s.safe.y + s
   for (const k of FACT_SCALES) spot ??= near(k);
   spot ??= near(1, true);
   s.short.sticker(text, { x: spot.x, y: spot.y, size: spot.size, at, out, area, overlap: true });
+  // A later fact keeps clear of this one while both show.
+  const half = stickerHalf(spot.size, (fitted.w * spot.size) / fitted.size);
+  take(s, { x0: spot.x - half.w, y0: spot.y - half.h, x1: spot.x + half.w, y1: spot.y + half.h }, from, until);
 }
 
 // A fast zoom onto the middle on a cue, for a turn in the story, held for a
@@ -228,10 +231,11 @@ export function punch(s, at, { zoom = 1.25 } = {}) {
 // another width. `icon` is the card's icon and its faint copy behind it.
 // Without it, the card shows the tone's icon over a faint check mark, and
 // icon: false leaves the copy out. Returns the card's box.
-export function payoff(s, title, lines, { at = 0.2, tone = 'good', icon, color = colors(s).accent, w } = {}) {
+export function payoff(s, title, lines, { at = 0.2, tone = 'good', icon, color, w } = {}) {
   backdrop(s, { pattern: 'none' });
   const copy = icon === undefined ? 'circle-check' : icon;
-  if (copy) echo(s, copy, { color, at });
+  if (copy) echo(s, copy, { color: color ?? colors(s).accent, at });
   const width = w ?? (s.H > s.W ? Math.min(s.safe.w, wordArea(s).w + 52 * 2) : undefined);
-  return s.short.payoff({ title, lines, tone, at, w: width, y: s.safe.y + s.safe.h * 0.5, ...(icon ? { icon } : {}) });
+  // `color` colours the card's icon too, like a sunset's orange.
+  return s.short.payoff({ title, lines, tone, at, w: width, y: s.safe.y + s.safe.h * 0.5, ...(icon ? { icon } : {}), ...(color ? { iconColor: color } : {}) });
 }

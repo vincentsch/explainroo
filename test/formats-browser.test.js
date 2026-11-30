@@ -112,6 +112,10 @@ test('vertical-short keeps the hook title clear of the watermark at its punch, a
     plain: `s.camera(punch(s, '#dies', { zoom: 1.15 }));
     hookFrame(s, 'Come le api fanno il *miele*', { icon: 'flower-2', color: 'yellow' });
     fact(s, '*< 1 g* a vita', { at: '#twenty' });`,
+    // Two facts at once: the second keeps clear of the first.
+    two: `hookFrame(s, 'Come le api fanno il *miele*', { icon: 'flower-2', color: 'yellow' });
+    fact(s, '*< 1 g* a vita', { at: '#twenty' });
+    fact(s, '*60 000* api', { at: '#twenty' });`,
     // A punch after the title zooms in no further than keeps it in s.safe.
     late: `hookFrame(s, 'Come le api fanno il *miele*', { icon: 'flower-2', color: 'yellow' });
     s.camera(punch(s, '#dies', { zoom: 1.4 }));

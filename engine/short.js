@@ -910,8 +910,10 @@ export class Short {
       const icy = top + pad + iconR;
       // The icon breathes a little.
       const pulse = 1 + 0.04 * Math.sin(s.t * 3.2);
-      this.circle(x, icy, iconR * 1.18 * pulse, alpha(tone.bg, 0.16));
-      this.circle(x, icy, iconR, tone.bg);
+      // `iconColor` colours the icon's disc, like the topic's own color; the tone's otherwise.
+      const disc = o.iconColor ? (cssColor(colorOf(this.s.theme, o.iconColor)) ?? colorOf(this.s.theme, o.iconColor)) : tone.bg;
+      this.circle(x, icy, iconR * 1.18 * pulse, alpha(disc, 0.16));
+      this.circle(x, icy, iconR, disc);
       this.icon(o.icon ?? tone.icon, x, icy, iconR * 1.05, '#ffffff', 2.4);
       let ty = icy + iconR + 34 + (titleSize * 1.08) / 2;
       for (const line of titleLines) {

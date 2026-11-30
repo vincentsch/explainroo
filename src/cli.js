@@ -940,6 +940,15 @@ function qualityOverride(flags) {
   return { motionBlur: false };
 }
 
+// For a tall or square video, the content area that s.safe gives the scenes,
+// so the layout is planned for it from the start.
+function contentLine(config, dir) {
+  const cfg = normalizeConfig({ ...config }, dir);
+  if (cfg.width > cfg.height) return '';
+  const { safe } = layoutAreas(cfg, cfg.width, cfg.height);
+  return `\ns.safe, the part of the ${cfg.width}x${cfg.height} frame free of captions and the app's buttons, is ${Math.round(safe.w)}x${Math.round(safe.h)} at ${Math.round(safe.x)},${Math.round(safe.y)}: words and the subject go there, and a background may fill s.full.`;
+}
+
 function init(dir, flags, print) {
   if (!dir) throw new ProjectError('usage: explainroo init <dir> [--format product-launch] [--theme studio] [--size youtube|tiktok|linkedin|...] [--pace 1.2] [--language es] [--voice af_heart] [--title "..."]');
   const target = path.resolve(dir);
@@ -968,7 +977,7 @@ function init(dir, flags, print) {
   if (flags.pace !== undefined) config.pace = num(flags.pace, 'pace');
   normalizeConfig(config, format?.dir ?? '.');
   // What the "defaults" line is for, said once, when it is written.
-  const defaults = `"defaults": "${config.defaults}" in video.json keeps this look when explainroo changes later. "${selfCommand()} docs settings defaults" lists what it changes.`;
+  const defaults = `"defaults": "${config.defaults}" in video.json keeps this look when explainroo changes later. "${selfCommand()} docs settings defaults" lists what it changes.${contentLine(config, format?.dir ?? '.')}`;
   if (format) {
     startFromFormat(format, target, config);
     fs.writeFileSync(path.join(target, '.gitignore'), 'build/\nout/\n.env\nhistory/private/\nhistory/locks/\n');
