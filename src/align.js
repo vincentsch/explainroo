@@ -145,6 +145,10 @@ export function expand(word, language = 'en') {
     return n ? [digits || n] : [];
   }
   const raw = String(word).trim().toLowerCase();
+  // A number written in words with a hyphen, like "seventy-three", is said as
+  // two words, which Whisper writes as 73: its parts, like "seventy" and "three".
+  const spoken = raw.replace(/[^a-z-]/g, '').split('-');
+  if (spoken.length > 1 && spoken.every((p) => /^\d+$/.test(canon(p)))) return spoken.map(canon);
   // Whisper splits "1.1.1.1" into "1", ".1", ".1", ".1": a leading dot is a spoken "dot".
   const lead = /^\.[a-z0-9]/i.test(raw) ? ['dot'] : [];
   const n = canon(word);

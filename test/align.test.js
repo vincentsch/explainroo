@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alignWords } from '../src/align.js';
+import { alignWords, alignSpeech, expand } from '../src/align.js';
 
 const heard = (list) => list.map(([text, start, end]) => ({ text, start, end }));
 
@@ -126,4 +126,16 @@ test('a word with an apostrophe matches the same letters with a space or joined,
   // Another word that didn't match is the one named.
   const missed = alignWords(said("vita, un'ape operaia produce"), at("vita,|un'|ape|ragazza|produce"), 2, 'it');
   assert.deepEqual(state(missed), ['exact', 'exact', 'no:ragazza', 'exact']);
+});
+
+test('a number written in words with a hyphen matches its digits', async () => {
+  // "minus two hundred seventy-three degrees", heard as "minus 273 degrees".
+  const words = ['minus', 'two', 'hundred', 'seventy-three', 'degrees'].map((w) => ({ spoken: w, display: w }));
+  const heard = [{ text: 'minus', start: 0, end: 0.3 }, { text: '273', start: 0.3, end: 1.2 }, { text: 'degrees', start: 1.2, end: 1.6 }];
+  const aligned = await alignSpeech(words, heard, 2, 'en', {});
+  assert.deepEqual(aligned.words.map((w) => w.matched), [true, true, true, true, true]);
+  assert.deepEqual(expand('twenty-one', 'en'), ['20', '1']);
+  // Words that aren't numbers keep their hyphen's meaning.
+  assert.deepEqual(expand('well-known', 'en'), ['wellknown']);
+  assert.deepEqual(expand('two-thirds', 'en'), ['twothirds']);
 });
