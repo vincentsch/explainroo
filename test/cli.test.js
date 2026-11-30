@@ -211,8 +211,9 @@ test('init writes a neutral starter whose scenes match, with "defaults", and say
   assert.match(docs.out, /^`"0\.5"` changes these, and `"0\.6"` has them too:$/m);
   assert.match(docs.out, /^`"0\.6"` also changes these:$/m);
   assert.match(docs.out, /^`"0\.7"` also changes this:$/m);
+  assert.match(docs.out, /^`"0\.10"` also changes this:$/m);
   const made = JSON.parse(fs.readFileSync(path.join(target, 'video.json'), 'utf8'));
-  assert.equal(made.defaults, '0.7');
+  assert.equal(made.defaults, '0.10');
   assert.equal(made.theme, 'studio');
   const script = fs.readFileSync(path.join(target, 'script.md'), 'utf8');
   const scenes = fs.readFileSync(path.join(target, 'scenes.js'), 'utf8');

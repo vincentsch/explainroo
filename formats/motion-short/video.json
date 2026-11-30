@@ -6,6 +6,6 @@
   "music": "upbeat",
   "captions": false,
   "cover": "reveal@1.5",
-  "defaults": "0.7",
+  "defaults": "0.10",
   "transition": "cut"
 }

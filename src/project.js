@@ -97,7 +97,7 @@ export const DEFAULTS = {
 
 // The values "defaults" takes, oldest first. Each one has the defaults of the
 // ones before it.
-export const DEFAULTS_VERSIONS = ['0.5', '0.6', '0.7'];
+export const DEFAULTS_VERSIONS = ['0.5', '0.6', '0.7', '0.10'];
 
 // Settings for the UI kit (s.ui), for product demos in a brand's own look.
 export const BRAND_KEYS = ['accent', 'background', 'ink', 'font', 'headline', 'logo', 'colors'];

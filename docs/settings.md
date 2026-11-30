@@ -58,18 +58,18 @@ rest of the file keeps its order.
 | `heard` | none | forms the speech check accepts for a word, like `{ "regex101": ["reg x 101"] }`; see `explainroo docs writing` |
 | `brand` | none | colors, fonts and logo for `s.ui`; its `accent` also colors the spoken word in captions. In a scene, `'accent'` stays the look's color, so write the brand's as it is, like `bg: '#e8a24a'`. With `"defaults": "0.6"`, `accent` also colors the `*starred*` words of `s.title` and `s.text`, made lighter or darker when it is hard to read, with a hint from `check`. With it, `background` is the background of every scene; see `explainroo docs product-demos` |
 | `fonts` | none | the video's own font files, see `explainroo docs product-demos` |
-| `defaults` | none | `"0.7"` gives the project the defaults of explainroo 0.7, which include those of 0.6 and 0.5, see below. `init` writes it |
+| `defaults` | none | `"0.10"` gives the project the defaults of explainroo 0.10, which include those of 0.7, 0.6 and 0.5, see below. `init` writes it |
 
 ## The defaults of a version
 
 The `"defaults"` line keeps a video looking the same when you update
 explainroo. A new version may draw some things in a new way, like the size of
 arrow labels, and it does so only in a project whose line names that version
-or a later one. `init` writes `"defaults": "0.7"`, so a project made now keeps
-the look of 0.7 after later updates. A project without the line keeps the look
+or a later one. `init` writes `"defaults": "0.10"`, so a project made now keeps
+the look of 0.10 after later updates. A project without the line keeps the look
 it had before 0.5, frame for frame, also its cover, and one with `"0.5"` keeps
 the look of explainroo 0.5. To give an older project the new look, set the
-line to `"0.7"`, then look at `still` and `sheet` again, because labels may
+line to `"0.10"`, then look at `still` and `sheet` again, because labels may
 move.
 
 `"0.5"` changes these, and `"0.6"` has them too:
@@ -125,6 +125,13 @@ move.
   on its first beat, without the 1.5 second fade-in, and its closing hit lands
   on the last bar line before the end of the video. A music file starts
   without the fade-in too. See `explainroo docs music`.
+
+`"0.10"` also changes this:
+
+- A clip from `s.clip` shows the colours the file has, as the recording of a
+  footage project does. Before, the reds and greens of HD video came out a
+  little off. An HDR clip, like a phone's, is brought to normal brightness,
+  and a tall clip's frames are at most 1920 pixels high.
 
 `check` finds the same problems with or without the line.
 
