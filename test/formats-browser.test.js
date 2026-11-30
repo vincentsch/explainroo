@@ -59,7 +59,7 @@ test('a project from a format with a look file and helper modules checks without
 test('the formats start with the newest defaults, and the product formats in the studio look', () => {
   for (const name of fs.readdirSync(BUILT_IN)) {
     const settings = JSON.parse(fs.readFileSync(path.join(BUILT_IN, name, 'video.json'), 'utf8'));
-    assert.equal(settings.defaults, '0.7', name);
+    assert.equal(settings.defaults, '0.10', name);
     if (name.startsWith('product-')) assert.equal(settings.theme, 'studio', name);
   }
 });

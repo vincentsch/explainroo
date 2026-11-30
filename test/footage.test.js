@@ -246,3 +246,185 @@ test('a short from a stretch of a footage project reuses its words, cuts its lon
   const [a, b] = script.scenes.map((x) => [x.attrs.from, x.attrs.to]);
   assert.ok(Math.abs(a[1] - (5.1 + 0.25 + 0.25 - 4)) < 0.04 && Math.abs(b[0] - (7.5 - 0.25 - 4)) < 0.04, `spans ${JSON.stringify([a, b])}`);
 });
+
+// Several takes: three recordings joined, the second starting at 6 s, the third at 10 s.
+const TAKES = [{ file: 'a.mp4', from: 0, to: 6 }, { file: 'b.mov', from: 6, to: 10 }, { file: 'c.mp4', from: 10, to: 14 }];
+
+test('the passages of takes never run from one take into the next, and script.md says where each take starts', () => {
+  const said = [
+    { text: 'One', start: 4.9, end: 5.1 }, { text: 'two', start: 5.2, end: 5.4 }, { text: 'three', start: 5.5, end: 5.8 },
+    // A word that starts 80 ms before its take ends is that take's.
+    { text: 'four.', start: 5.92, end: 6 },
+    { text: 'Five', start: 6.3, end: 6.6 }, { text: 'six.', start: 6.7, end: 7 },
+  ];
+  const passages = footagePassages(said, 14, 25, { takes: TAKES });
+  assert.deepEqual(passages.map((p) => [p.take, p.from, p.to]), [[0, 4.64, 6], [1, 6.04, 7.6]]);
+  assert.equal(passages[0].text, 'One two three four.');
+  for (const p of passages) assert.ok(p.from >= TAKES[p.take].from && p.to <= TAKES[p.take].to, JSON.stringify(p));
+  const script = footageScript(said, 14, 25, 'Takes', { takes: TAKES });
+  assert.match(script, /> take 1 of 3: a\.mp4, from 0\.000 s\n\n## s01 /);
+  assert.match(script, /> take 2 of 3: b\.mov, from 6\.000 s\n\n## s02 /);
+  assert.match(script, /> take 3 of 3: c\.mp4, 10\.000 to 14\.000 s: no words were heard in it/);
+  // One recording, as before: no notes.
+  assert.doesNotMatch(footageScript(said, 14, 25, 'Talk'), /take/);
+});
+
+test('the times of the words of takes are repaired within each take', async () => {
+  const { repairedWords } = await import('../src/footage.js');
+  // Two words of take 1 tied at 0.7 s, take 2 from 1.0 s with its first word at 1.5 s.
+  const said = [{ text: 'Hi', start: 0.2, end: 0.4 }, { text: 'you', start: 0.7, end: 0.7 }, { text: 'all.', start: 0.7, end: 0.7 }, { text: 'Next', start: 1.5, end: 1.8, first: true }];
+  const fixed = repairedWords(said, [1]);
+  assert.ok(fixed.slice(0, 3).every((w) => w.end <= 1), JSON.stringify(fixed));
+  assert.equal(fixed[3].start, 1.5);
+  // Parts of a number are joined within a take, never across its edge.
+  const parts = repairedWords([{ text: 'It', start: 0.2, end: 0.4 }, { text: 'was', start: 0.5, end: 0.9 }, { text: '.5', start: 1.1, end: 1.3 }], [1]);
+  assert.deepEqual(parts.map((w) => w.text), ['It', 'was', '.5']);
+});
+
+test('pieces for the speech model end at the edges of takes', () => {
+  assert.deepEqual(pieceEnds([], 70, 25, null, 40), [65, 70]);
+  assert.deepEqual(pieceEnds([], 50, 25, null, 40), [50]);
+});
+
+test('init with several takes joins them on one clock, to the frame and the sample, and a short of it keeps its takes', { timeout: 180000 }, async (t) => {
+  const dir = temp(t);
+  const make = async (name, spec, seconds, soundSeconds = seconds) => {
+    const file = path.join(dir, name);
+    await ffmpeg(['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `${spec}:d=${seconds}`, '-f', 'lavfi', '-i', `sine=f=300:d=${soundSeconds}:sample_rate=44100`,
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', file]);
+    return file;
+  };
+  // 25 fps, then 30 fps and twice the size with its sound ending early, then 4:3.
+  const a = await make('a.mp4', 'color=gray:s=320x180:r=25', 3);
+  const b = await make('b.mov', 'color=gray:s=640x360:r=30', 2, 1.5);
+  const c = await make('c.mp4', 'color=gray:s=320x240:r=30', 2);
+  const pieces = [];
+  const transcribe = async (samples) => {
+    pieces.push(samples.length / 16000);
+    return { text: 'Hello.', words: [{ text: 'Hello.', start: 0.2, end: 0.6 }] };
+  };
+  const target = path.join(dir, 'takes');
+  const logs = [];
+  const r = await createFootageProject(target, [a, b, c], { transcribe, log: (m) => logs.push(m) });
+  // Each take made on its own and joined by copy, without the fallback.
+  assert.equal(logs.filter((m) => /^making a working copy of take/.test(m)).length, 3);
+  assert.ok(!logs.some((m) => /once more/.test(m)), logs.join('\n'));
+  assert.deepEqual(r.takes, [{ file: 'a.mp4', from: 0, to: 3 }, { file: 'b.mov', from: 3, to: 5 }, { file: 'c.mp4', from: 5, to: 7 }]);
+  // Four of the seven seconds are at 30 fps, and b is the largest.
+  assert.deepEqual([r.config.fps, r.format.size], [30, [640, 360]]);
+  // A piece for each take, and a scene in each.
+  assert.deepEqual(pieces.map((x) => Math.round(x * 100) / 100), [3, 2, 2]);
+  const script = fs.readFileSync(path.join(target, 'script.md'), 'utf8');
+  assert.equal((script.match(/^## /gm) || []).length, 3);
+  assert.match(script, /> take 2 of 3: b\.mov, from 3\.000 s/);
+  assert.ok(r.takeNotes.some((n) => /c\.mp4 is 320x240, another shape than the working copy's 640x360, so it sits in the middle on black/.test(n)), r.takeNotes.join('\n'));
+  // Exactly 210 frames, and 1600 samples a frame.
+  const streams = (await probe(path.join(target, 'assets/footage.mov'))).streams;
+  const v = streams.find((x) => x.codec_type === 'video');
+  const s = streams.find((x) => x.codec_type === 'audio');
+  assert.deepEqual([v.width, v.height, Number(v.nb_frames)], [640, 360, 210]);
+  assert.equal(Math.round(Number(s.duration_ts) * Number(s.sample_rate) * Number(s.time_base.split('/')[0]) / Number(s.time_base.split('/')[1])), 210 * 1600);
+  // Nothing of the takes' own copies is left next to it.
+  assert.deepEqual(fs.readdirSync(path.join(target, 'assets')).sort(), ['footage.mov', 'footage.takes.json', 'footage.words-en.json']);
+  const kept = JSON.parse(fs.readFileSync(path.join(target, 'assets/footage.takes.json'), 'utf8'));
+  assert.equal(kept.takes.length, 3);
+  // A short from 2 to 6 s keeps the three takes in it, from its own start, and hears nothing again.
+  const short = await createFootageProject(path.join(dir, 'short'), target, { from: 2, to: 6, transcribe });
+  assert.equal(pieces.length, 3);
+  assert.deepEqual(short.takes, [{ file: 'a.mp4', from: 0, to: 1 }, { file: 'b.mov', from: 1, to: 3 }, { file: 'c.mp4', from: 3, to: 4 }]);
+  // A tall take among wide ones, and a stretch of takes, are refused before anything is made.
+  const tall = await make('tall.mp4', 'color=gray:s=180x320:r=30', 1);
+  await assert.rejects(createFootageProject(path.join(dir, 'mixed'), [a, tall], { transcribe }), /tall\.mp4 is tall and a\.mp4 is wide/);
+  await assert.rejects(createFootageProject(path.join(dir, 'cut'), [a, b], { from: 1, to: 2, transcribe }), /--from and --to cut a stretch of one recording/);
+  assert.ok(!fs.existsSync(path.join(dir, 'mixed', 'assets', 'footage.mov')));
+});
+
+test('each take is leveled on its own, and a take without words keeps the gain of the take before it', { timeout: 120000 }, async (t) => {
+  const { footageSpeech } = await import('../src/footage.js');
+  const { readWav } = await import('../src/wav.js');
+  const dir = temp(t);
+  // Two seconds of tone 20 dB under speech, then two of quiet noise, then two of tone 10 dB louder.
+  const file = path.join(dir, 'takes.wav');
+  await ffmpeg(['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=f=300:d=2:sample_rate=48000,volume=-40dB', '-f', 'lavfi', '-i', 'anoisesrc=d=2:a=0.003:r=48000',
+    '-f', 'lavfi', '-i', 'sine=f=300:d=2:sample_rate=48000,volume=-30dB', '-filter_complex', '[0:a][1:a][2:a]concat=n=3:v=0:a=1', '-c:a', 'pcm_s16le', file]);
+  const rms = (x) => Math.sqrt(x.reduce((n, v) => n + v * v, 0) / x.length);
+  const before = readWav(file).samples;
+  const { samples } = await footageSpeech(file, path.join(dir, 'speech.wav'), [96000, 192000], [1]);
+  assert.equal(samples.length, before.length);
+  const part = (x, k) => x.subarray(k * 96000 + 4800, (k + 1) * 96000 - 4800);
+  const db = (k) => 20 * Math.log10(rms(part(samples, k)) / rms(part(before, k)));
+  // The tones end up equally loud; the noise gets the first tone's gain, not a speech level.
+  assert.ok(Math.abs(20 * Math.log10(rms(part(samples, 0)) / rms(part(samples, 2)))) < 1, `${db(0)} ${db(2)}`);
+  assert.ok(Math.abs(db(1) - db(0)) < 1, `the noise got ${db(1).toFixed(1)} dB, the take before it ${db(0).toFixed(1)} dB`);
+});
+
+test('a short piece that loses its times is heard again with silence before it', async (t) => {
+  const { footageWords } = await import('../src/footage.js');
+  const dir = temp(t);
+  const file = path.join(dir, 'takes.wav');
+  await ffmpeg(['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=f=300:d=6:sample_rate=48000', '-c:a', 'pcm_s16le', file]);
+  // As the speech model does: without silence before it, every word at twice the length.
+  const transcribe = async (samples) => {
+    const lead = samples[100] === 0 ? 2 : 0;
+    const words = lead ? [{ text: 'cut', start: 1.6, end: 1.9 }, { text: 'One', start: 2.2, end: 2.5 }, { text: 'two.', start: 2.6, end: 3 }] : [{ text: 'One', start: 5.98, end: 5.98 }, { text: 'two.', start: 5.98, end: 5.98 }];
+    return { text: '', words };
+  };
+  // Two takes of three seconds: each piece is heard again.
+  const heard = await footageWords(file, 'x', 'en', { transcribe, edges: [3] });
+  assert.deepEqual(heard.words.map((w) => [w.text, w.start, w.end]), [['One', 0.2, 0.5], ['two.', 0.6, 1], ['One', 3.2, 3.5], ['two.', 3.6, 4]]);
+  // A recording of one take is heard as in 0.9.
+  const one = await footageWords(file, 'y', 'en', { transcribe: async () => ({ text: '', words: [{ text: 'One', start: 1, end: 1.3 }, { text: 'two.', start: 6.4, end: 6.6 }] }) });
+  assert.deepEqual(one.words.map((w) => w.start), [1, 6.4]);
+});
+
+test('a take that starts on a word at a frame that is no whole millisecond keeps it, and a short there keeps it too', { timeout: 180000 }, async (t) => {
+  const dir = temp(t);
+  const make = async (name, seconds) => {
+    const file = path.join(dir, name);
+    await ffmpeg(['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=gray:s=320x180:r=30:d=${seconds}`, '-f', 'lavfi', '-i', `sine=f=300:d=${seconds}:sample_rate=48000`,
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-t', String(seconds), file]);
+    return file;
+  };
+  // 31 frames at 30 fps: the second take starts at 1.0333 s, kept as 1.033.
+  const a = await make('a.mp4', 31 / 30);
+  const b = await make('b.mp4', 3);
+  let piece = 0;
+  const transcribe = async () => (piece++ === 0
+    ? { text: 'Hi.', words: [{ text: 'Hi.', start: 0.2, end: 0.5 }] }
+    // The second take talks from its first frame.
+    : { text: 'Now go.', words: [{ text: 'Now', start: 0, end: 0.3 }, { text: 'go.', start: 0.4, end: 0.8 }] });
+  const target = path.join(dir, 'takes');
+  const r = await createFootageProject(target, [a, b], { transcribe });
+  assert.equal(r.takes[1].from, 1.033);
+  const script = fs.readFileSync(path.join(target, 'script.md'), 'utf8');
+  assert.match(script, /## s01 \{from=[\d.]+ to=1\.033\}\nHi\.\n/);
+  assert.match(script, /## s02 \{from=1\.033 to=[\d.]+\}\nNow go\.\n/);
+  // A short from the second take's first frame has its first word, and only that take.
+  const short = await createFootageProject(path.join(dir, 'short'), target, { from: 31 / 30, to: 3, transcribe });
+  assert.deepEqual(short.takes, [{ file: 'b.mp4', from: 0, to: 1.967 }]);
+  assert.match(fs.readFileSync(path.join(dir, 'short', 'script.md'), 'utf8'), /Now go\./);
+  // One frame later, no take of no frames.
+  const later = await createFootageProject(path.join(dir, 'later'), target, { from: 32 / 30, to: 3, transcribe });
+  assert.equal(later.takes.length, 1);
+  // A short from frame 2 has the edge at 0.966 s, and "Now" still starts the second take.
+  const across = await createFootageProject(path.join(dir, 'across'), target, { from: 2 / 30, to: 3, transcribe });
+  assert.deepEqual(across.takes.map((x) => x.from), [0, 0.966]);
+  const acrossScript = fs.readFileSync(path.join(dir, 'across', 'script.md'), 'utf8');
+  assert.match(acrossScript, /> take 2 of 2: b\.mp4, from 0\.966 s\n\n## s02 \{from=0\.967 to=[\d.]+\}\nNow go\./);
+  // voice hears "Now" in the scene of the second take only.
+  const { synthesize } = await import('../src/voice.js');
+  const voices = await synthesize(loadProject(target), { transcribe });
+  assert.ok(!/Now/.test(voices.s01.transcript), voices.s01.transcript);
+  assert.match(voices.s02.transcript, /^Now go\./);
+});
+
+test('words repaired near the end of a take stay in it, and so do their passages', async () => {
+  const { repairedWords } = await import('../src/footage.js');
+  // Three words tied at 0.85 s, a take edge at 1.0 s.
+  const said = [{ text: 'So', start: 0.2, end: 0.4 }, { text: 'it', start: 0.85, end: 0.85 }, { text: 'goes', start: 0.85, end: 0.85 }, { text: 'on.', start: 0.85, end: 0.85 }, { text: 'Next', start: 1.4, end: 1.7, first: true }];
+  const fixed = repairedWords(said, [1]);
+  assert.ok(fixed.slice(0, 4).every((w) => w.start < 1 && w.end <= 1), JSON.stringify(fixed));
+  assert.ok(fixed.every((w, i) => !i || w.start >= fixed[i - 1].start), JSON.stringify(fixed));
+  const passages = footagePassages(fixed, 4, 30, { takes: [{ file: 'a', from: 0, to: 1 }, { file: 'b', from: 1, to: 4 }] });
+  assert.deepEqual(passages.map((p) => [p.take, p.text]), [[0, 'So it goes on.'], [1, 'Next']]);
+});

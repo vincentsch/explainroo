@@ -12,7 +12,7 @@ import { CLIP_SOURCE, dropClipFrames, extractClip, stillSpans, VIDEO_FILE, withS
 import { typesetMath, mathHash, MAX_TEX_LENGTH } from './math.js';
 import { decodeSound, SOUND_RATE } from './sounds.js';
 import { ProjectError } from './errors.js';
-import { AUDIO_FILE } from '../engine/util.js';
+import { AUDIO_FILE, newDefaults } from '../engine/util.js';
 
 export const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -100,8 +100,8 @@ function clipCacheFile(projectDir, rel) {
 
 const clipJobs = new Map();
 
-async function cachedClip(projectDir, file, fps) {
-  const hash = crypto.createHash('sha256').update(JSON.stringify({ fps, width: 1920, version: 1 }));
+async function cachedClip(projectDir, file, fps, colors = false) {
+  const hash = crypto.createHash('sha256').update(JSON.stringify({ fps, width: 1920, version: 1, ...(colors ? { colors: 2 } : {}) }));
   const content = crypto.createHash('sha256');
   for await (const chunk of fs.createReadStream(file)) {
     hash.update(chunk);
@@ -124,7 +124,7 @@ async function cachedClip(projectDir, file, fps) {
       }
       const temp = fs.mkdtempSync(path.join(path.dirname(infoFile), 'extract-'));
       try {
-        const info = await extractClip(file, temp, fps);
+        const info = await extractClip(file, temp, fps, { colors });
         for (const name of fs.readdirSync(temp)) {
           const dest = clipCacheFile(projectDir, `${rel}/${name}`);
           if (!dest) throw new Error('clip cache must stay in build/. Remove symlinks from build/clips/.');
@@ -312,9 +312,11 @@ export async function startServer({ projectDir, getState, port = 0, log = () => 
         if (!file) return send(res, 404, 'clip not found. Put a video in assets/.');
         const state = await getState();
         const stat = fs.statSync(file);
-        const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${state.config.fps}`;
+        // The colour path too, so a preview that sees "defaults" change takes the other frames.
+        const colors = newDefaults(state.config, '0.10');
+        const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${state.config.fps}:${colors}`;
         if (clips.get(file)?.stamp !== stamp) {
-          const job = cachedClip(projectDir, file, state.config.fps);
+          const job = cachedClip(projectDir, file, state.config.fps, colors);
           clips.set(file, { stamp, job });
           job.catch(() => { if (clips.get(file)?.job === job) clips.delete(file); });
         }

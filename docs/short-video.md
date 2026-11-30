@@ -228,7 +228,8 @@ read. A hook's kicker is the same pill, and `kickerColor` sets its color.
 
 ### `sticker(text, options)`
 
-A tilted box with bold text for one fact, like "*2* days". `x`, `y`,
+A tilted box with bold text on one line for one fact, like "*2* days". A
+line break is drawn as a space, so give a second fact its own sticker. `x`, `y`,
 `size`, `color` (the box), `textColor`, `keyColor` (red, made to read at
 4.5:1 on the box's color with `"defaults": "0.5"`), `rotate` (degrees, -4 by default), `border`,
 `at`, `out`, `sfx`, `id`, `overlap`, `area`. `check` measures the text and the

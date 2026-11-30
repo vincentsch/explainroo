@@ -188,7 +188,7 @@ const steps = [
     args: ['set', 'video', 'sizes.shorts.pace', '1.15', '--json'],
     check: (r, { temp }) => {
       const settings = JSON.parse(fs.readFileSync(path.join(temp, 'video/video.json'), 'utf8'));
-      expect(r.changed && settings.sizes.shorts.pace === 1.15 && settings.defaults === '0.7', `set says ${JSON.stringify(r)}`);
+      expect(r.changed && settings.sizes.shorts.pace === 1.15 && settings.defaults === '0.10', `set says ${JSON.stringify(r)}`);
     },
   },
   {
@@ -391,6 +391,28 @@ const steps = [
     check: (r) => {
       expect(!r.issues.some((i) => i.level === 'error') && r.speech?.matchRate >= MIN_NARRATION_UNDERSTOOD, `verify of the footage draft: ${JSON.stringify(r.issues)}, understood ${r.speech?.matchRate}`);
       return `${r.duration}s, ${Math.round(r.speech.matchRate * 100)}% of the recording's words understood`;
+    },
+  },
+  {
+    // A footage project of two takes: the narrated video and its cut, one after the other.
+    args: ['init', 'takes', '--footage', path.join('video', 'out', 'video.mp4'), path.join('video', 'out', 'video.cut.mp4'), '--json'],
+    check: (r) => {
+      expect(r.takes?.length === 2 && r.takes[1].from === r.takes[0].to && r.scenes >= 2, `init with two takes says ${JSON.stringify({ takes: r.takes, scenes: r.scenes })}`);
+      expect(fs.readFileSync(path.join(r.dir, 'script.md'), 'utf8').includes('> take 2 of 2: video.cut.mp4'), 'script.md has no note where the second take starts');
+      return `${r.scenes} scene(s) from 2 takes, the second from ${r.takes[1].from}s`;
+    },
+  },
+  {
+    args: ['voice', 'takes', '--json'],
+    check: (r) => {
+      expect(r.scenes.length >= 2 && r.duration > 3, `voice of the project of takes says ${JSON.stringify(r).slice(0, 200)}`);
+      return `${r.duration.toFixed(1)}s`;
+    },
+  },
+  {
+    args: ['words', 'takes', '--recording', '--json'],
+    check: (r) => {
+      expect(r.takes?.length === 2 && r.passages.some((p) => p.take === 2), `words --recording of the takes says ${JSON.stringify(r).slice(0, 200)}`);
     },
   },
   {
