@@ -436,6 +436,10 @@ export function speechFindings(project, voices, timeline = null) {
       const key = e.side === 'start' ? 'from' : 'to';
       issues.push({ level: 'warn', scene: sc.id, t: e.side === 'start' ? 0 : null, message: `scene "${sc.id}" ${side} inside the word "${e.word}", which the recording says from ${e.start.toFixed(2)} to ${e.end.toFixed(2)} s; ${[e.before, e.after].some((x) => x !== null && x !== undefined) ? `set ${key} to ${[e.before, e.after].filter((x) => x !== null && x !== undefined).map((x) => x.toFixed(3)).join(' or ')}, a frame between words, so the word is cut whole or kept whole` : `no whole frame falls between it and the words next to it, so cut a word earlier or later, where "explainroo words" shows a gap`}` });
     }
+    // A span that runs from one take into the next: the picture jumps there.
+    for (const seam of v?.footage?.seams ?? []) {
+      issues.push({ level: 'warn', scene: sc.id, t: null, message: `scene "${sc.id}" runs from take ${seam.take - 1} (${seam.before}) into take ${seam.take} (${seam.after}) at ${seam.at.toFixed(3)} s, where the picture jumps to another recording. End the scene at ${seam.at.toFixed(3)} and start the next one there, or move its from or to.` });
+    }
     const suspicious = v ? v.unmatched.filter((w) => w.replace(/[^\p{L}\p{M}\p{N}]/gu, '').length > 3) : [];
     // A word that already has {shown|spoken} counts at any length, like {SQL|sequel},
     // because its override didn't help.

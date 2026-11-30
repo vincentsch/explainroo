@@ -27,7 +27,7 @@ import { boughtCharacters, speechConnector } from './paid-speech.js';
 import { allOf, formatServices, findService, findStep, needsKey, SERVICES, STEPS, stepNames, stepServices } from './services.js';
 import { clipPricesToday, showsClipPrices } from './price-list.js';
 import { narrationTime, speechKeys } from './voice.js';
-import { createFootageProject, fileHash, footageWords, footagePassages, pictureSeconds } from './footage.js';
+import { createFootageProject, fileHash, footageWords, footagePassages, pictureSeconds, takeLabel, readTakes, takeEdges, FOOTAGE_FILE } from './footage.js';
 import { buildTimeline, estimateLength, estimateLine, targetNotes } from './timeline.js';
 import { estimatedChapterHints } from './chapters.js';
 import { formatSet, setSetting } from './set.js';
@@ -261,10 +261,11 @@ export async function main(argv) {
     if (flags[VALUED]) throw new ProjectError(`${flags[VALUED].join(', ')}: ${flags[VALUED].length === 1 ? 'this flag is' : 'these flags are'} on or off and take${flags[VALUED].length === 1 ? 's' : ''} no value. Write --${flags[VALUED][0].slice(2).split('=')[0]} alone for yes, and leave it out for no. Nothing was done.`);
     const refused = unknownFlag(cmd, flags);
     if (refused) throw new ProjectError(refused);
-    const extra = extraWords(cmd, pos);
+    // init --footage takes more videos after the folder: the takes.
+    const extra = cmd === 'init' && flags.footage !== undefined ? null : extraWords(cmd, pos);
     if (extra) throw new ProjectError(extra);
     switch (cmd) {
-      case 'init': return flags.footage !== undefined ? await initFootage(pos[0], flags, print, log) : init(pos[0], flags, print);
+      case 'init': return flags.footage !== undefined ? await initFootage(pos, flags, print, log) : init(pos[0], flags, print);
       case 'set': {
         if (pos.length !== 3) throw new ProjectError('usage: explainroo set <project> <key> <value>, like: explainroo set videos/<name> targetSeconds 40. A dotted key like sizes.shorts.pace sets a setting of one size, and null takes a key out.');
         const r = setSetting(pos[0], pos[1], pos[2]);
@@ -375,7 +376,11 @@ export async function main(argv) {
         const project = loadProject(isProject ? pos.shift() : undefined, { size: textFlag(flags, 'size'), ...langOverride(flags) });
         if (flags.recording) {
           const r = await recordingPassages(project, { log });
-          print(r.passages.map((p) => `${p.from.toFixed(2).padStart(8)} ${p.to.toFixed(2).padStart(8)}  ${p.text}`).join('\n') + `\n${r.passages.length} passages in ${r.duration.toFixed(1)} s of the recording. The times are seconds in the recording, for --from and --to of "init --footage" and for from and to in script.md.`, r);
+          // Before the first passage of each take, where it starts.
+          const lines = r.passages.flatMap((p, i) => [
+            ...(p.take && p.take !== r.passages[i - 1]?.take ? [`${i ? '\n' : ''}${takeLabel(r.takes[p.take - 1], p.take - 1, r.takes.length)}, from ${r.takes[p.take - 1].from.toFixed(2)} s`] : []),
+            `${p.from.toFixed(2).padStart(8)} ${p.to.toFixed(2).padStart(8)}  ${p.text}`]);
+          print(lines.join('\n') + `\n${r.passages.length} passages in ${r.duration.toFixed(1)} s of the recording${r.takes ? `, ${r.takes.length} takes` : ''}. The times are seconds in the recording, for --from and --to of "init --footage" and for from and to in script.md.`, r);
           return 0;
         }
         const r = await spokenWords(project, pos, { log, notice });
@@ -875,10 +880,11 @@ async function recordingPassages(project, { log }) {
   if (!project.config.footage) throw new ProjectError('words --recording is for a footage project, whose recording has words of its own');
   const file = path.join(project.dir, project.config.footage.src);
   const sha = fileHash(file, path.join(project.paths.build, 'footage', 'hash.json'));
-  const heard = await footageWords(file, sha, project.config.language, { log, saved: true });
+  const takes = readTakes(file, sha);
+  const heard = await footageWords(file, sha, project.config.language, { log, saved: true, edges: takeEdges(takes) });
   const duration = Math.min(heard.duration, await pictureSeconds(file));
-  const passages = footagePassages(heard.words, duration, project.config.fps).map((p) => ({ from: p.from, to: p.to, text: p.text }));
-  return { duration, passages };
+  const passages = footagePassages(heard.words, duration, project.config.fps, { takes }).map((p) => ({ from: p.from, to: p.to, text: p.text, ...(p.take !== undefined ? { take: p.take + 1 } : {}) }));
+  return { duration, passages, ...(takes ? { takes } : {}) };
 }
 
 function formatWords(r) {
@@ -986,23 +992,29 @@ function init(dir, flags, print) {
 // own recording. It makes a working copy in assets/, transcribes it, and writes
 // script.md with one scene a span of the recording, so the project plays as it
 // is and every scene can get graphics on the speaker's words.
-async function initFootage(dir, flags, print, log) {
-  if (!dir || flags.footage === true) throw new ProjectError('usage: explainroo init <dir> --footage <video or footage project> [--from <seconds> --to <seconds>] [--size 16:9|vertical|tiktok|...] [--theme midnight] [--language en] [--title "..."]');
+async function initFootage(pos, flags, print, log) {
+  const [dir, ...more] = pos;
+  if (!dir || flags.footage === true) throw new ProjectError('usage: explainroo init <dir> --footage <video or footage project> [more videos, the takes] [--from <seconds> --to <seconds>] [--size 16:9|vertical|tiktok|...] [--theme midnight] [--language en] [--title "..."]');
+  // "init --footage a.mp4 b.mp4 videos/talk" would make a project in b.mp4.
+  if (FOOTAGE_FILE.test(dir) && fs.existsSync(dir) && fs.statSync(dir).isFile()) throw new ProjectError(`${dir} is a video, not a project folder. The folder comes first: explainroo init videos/<name> --footage <video> [more videos]`);
   for (const flag of ['format', 'voice', 'pace']) {
     if (flags[flag] !== undefined) throw new ProjectError(`--${flag} doesn't go with --footage: the recording speaks${flag === 'format' ? ', and footage projects have no format yet' : ''}.`);
   }
-  const r = await createFootageProject(path.resolve(dir), path.resolve(String(flags.footage)), {
+  const inputs = [String(flags.footage), ...more].map((f) => path.resolve(f));
+  const r = await createFootageProject(path.resolve(dir), inputs.length > 1 ? inputs : inputs[0], {
     title: textFlag(flags, 'title'), theme: textFlag(flags, 'theme'), size: textFlag(flags, 'size'), language: textFlag(flags, 'language'), from: num(flags.from, 'from'), to: num(flags.to, 'to'), log,
   });
-  const { target, info, note, heard, scenes, stretch, parent } = r;
-  const input = path.resolve(String(flags.footage));
+  const { target, info, note, heard, scenes, stretch, parent, takes } = r;
+  const input = inputs[0];
   const source = parent ? `the recording of ${path.basename(parent)}` : path.basename(input);
-  const what = stretch
-    ? `${source}: ${stretch.from.toFixed(2)} to ${stretch.to.toFixed(2)} s of it (${(stretch.to - stretch.from).toFixed(1)} s), with its long pauses cut${parent ? ', and its words, language and look' : ''}`
+  const what = inputs.length > 1
+    ? `${inputs.length} takes, one after the other:\n${takes.map((t, k) => `  ${takeLabel(t, k, takes.length)}: ${(t.to - t.from).toFixed(1)} s, at ${t.from.toFixed(3)} to ${t.to.toFixed(3)} s`).join('\n')}\nThe takes play at ${info.fps} frames a second, at the size of the first.${r.takeNotes.map((n) => `\n${n}`).join('')}`
+    : stretch
+    ? `${source}: ${stretch.from.toFixed(2)} to ${stretch.to.toFixed(2)} s of it (${(stretch.to - stretch.from).toFixed(1)} s), with its long pauses cut${parent ? `, and its words, language, look${takes ? ` and ${takes.length} takes` : ''}` : ''}`
     : `${source}: ${info.duration.toFixed(1)} s, ${info.width}x${info.height}, ${info.sourceFps} frames a second${info.hdr ? ', HDR' : ''}`;
   const unheard = heard.unheard.length ? `\nThe speech model heard no words in ${heard.unheard.map(([a, b]) => `${a.toFixed(1)} to ${b.toFixed(1)} s`).join(', ')}, where there is sound. Listen there: it may be music, noise, or speech that was missed.` : '';
   print(`created ${target} from ${what}\nassets/footage.mov is the working copy at ${info.fps} frames a second${note ? `; ${note}` : ''}.\nscript.md has ${scenes} scene${scenes === 1 ? '' : 's'}, each a span of the recording with the words that were said.${stretch ? '' : ' The project plays as it is.'}${unheard}\nnext: run "${selfCommand()} voice ${dir}", then look at it with "${selfCommand()} sheet ${dir}". Cut what isn't needed in script.md, and put graphics on the words in scenes.js ("${selfCommand()} docs footage").`,
-    { dir: target, footage: { file: input, ...info }, scenes, unheard: heard.unheard, ...(stretch ? { stretch } : {}), ...(parent ? { parent } : {}) });
+    { dir: target, footage: { file: input, ...info }, scenes, unheard: heard.unheard, ...(stretch ? { stretch } : {}), ...(parent ? { parent } : {}), ...(takes ? { takes, notes: r.takeNotes } : {}) });
   return 0;
 }
 

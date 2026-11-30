@@ -394,6 +394,28 @@ const steps = [
     },
   },
   {
+    // A footage project of two takes: the narrated video and its cut, one after the other.
+    args: ['init', 'takes', '--footage', path.join('video', 'out', 'video.mp4'), path.join('video', 'out', 'video.cut.mp4'), '--json'],
+    check: (r) => {
+      expect(r.takes?.length === 2 && r.takes[1].from === r.takes[0].to && r.scenes >= 2, `init with two takes says ${JSON.stringify({ takes: r.takes, scenes: r.scenes })}`);
+      expect(fs.readFileSync(path.join(r.dir, 'script.md'), 'utf8').includes('> take 2 of 2: video.cut.mp4'), 'script.md has no note where the second take starts');
+      return `${r.scenes} scene(s) from 2 takes, the second from ${r.takes[1].from}s`;
+    },
+  },
+  {
+    args: ['voice', 'takes', '--json'],
+    check: (r) => {
+      expect(r.scenes.length >= 2 && r.duration > 3, `voice of the project of takes says ${JSON.stringify(r).slice(0, 200)}`);
+      return `${r.duration.toFixed(1)}s`;
+    },
+  },
+  {
+    args: ['words', 'takes', '--recording', '--json'],
+    check: (r) => {
+      expect(r.takes?.length === 2 && r.passages.some((p) => p.take === 2), `words --recording of the takes says ${JSON.stringify(r).slice(0, 200)}`);
+    },
+  },
+  {
     // A sheet of chosen moments, in the order given, in a file of its own.
     args: ['sheet', 'video', '--times', 'main@1,2,intro', '--json'],
     check: (r, { temp }) => {

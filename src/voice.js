@@ -13,7 +13,7 @@ import { phonemize, generateSpeech } from './phonemes.js';
 import { writeWav, readWav, resample, trimSilence } from './wav.js';
 import { openSpeech, speechConnector, speechKey } from './paid-speech.js';
 import { recordingFiles, decodeRecording, saveRecording, recordingCuts } from './recordings.js';
-import { footageInfo, footageWords, footageSpeech, fileHash, pictureSeconds, FOOTAGE_RATE } from './footage.js';
+import { footageInfo, footageWords, footageSpeech, fileHash, pictureSeconds, readTakes, takeEdges, FOOTAGE_RATE } from './footage.js';
 import { ProjectError } from './errors.js';
 import { scriptName } from './project.js';
 import { estimateLength, estimateLine, roughTime } from './timeline.js';
@@ -577,7 +577,7 @@ export async function synthesize(project, { force = false, fresh = false, log = 
   const recordings = provider === 'recording' ? recordingFiles(project) : null;
   // A footage project: the recording, its words and its sound, read once.
   const footage = provider === 'footage' ? await footageSource(project, { log, transcribe }) : null;
-  const joins = footage ? footageJoins(project) : null;
+  const joins = footage ? footageJoins(project, footage.edges) : null;
   const result = {};
   const todo = [];
   for (const scene of project.script.scenes) {
@@ -588,6 +588,7 @@ export async function synthesize(project, { force = false, fresh = false, log = 
       scenes: recordings.folder ? null : project.script.scenes.map((s) => s.spoken),
     } : footage ? {
       content: footage.sha, span: [scene.attrs.from, scene.attrs.to], joins: joins.get(scene.id), fps: project.config.fps,
+      ...(seamsIn(footage, scene, project.config.fps).length ? { seams: seamsIn(footage, scene, project.config.fps) } : {}),
       // The recording's words there and their times, which a better transcript changes.
       heard: footage.heard.words.filter((w) => w.end > scene.attrs.from - 0.5 && w.start < scene.attrs.to + 0.5).map((w) => [w.text, w.start, w.end, w.estimated ? 1 : 0]),
     } : null;
@@ -824,30 +825,42 @@ async function footageSource(project, { log, transcribe }) {
   if (!fs.existsSync(file)) throw new ProjectError(`${src} is missing. A footage project shows and plays that recording; put it back, or start again with "init --footage".`);
   const info = await footageInfo(file);
   const sha = fileHash(file, path.join(project.paths.build, 'footage', 'hash.json'));
-  const heard = await footageWords(file, sha, project.config.language, { log, transcribe });
+  // Where one take ends and the next starts, when the recording is several.
+  const takes = readTakes(file, sha);
+  const edges = takeEdges(takes);
+  const heard = await footageWords(file, sha, project.config.language, { log, transcribe, edges });
   // The leveled take is read only when a scene is made, not when every scene is kept.
   let speech = null;
-  const sound = async () => (speech ??= await footageSpeech(file, path.join(project.paths.build, 'footage', `${sha.slice(0, 16)}-speech.wav`)));
+  const sound = async () => (speech ??= await footageSpeech(file, path.join(project.paths.build, 'footage', `${sha.slice(0, 16)}-speech.wav`), edges));
   // Where picture and sound both end.
   const end = Math.min(heard.duration, await pictureSeconds(file));
-  return { file, info, sha, heard, sound, end };
+  return { file, info, sha, heard, sound, end, edges, takes };
 }
 
 // Where each scene's span meets the one before and after it in the recording.
 // A span that goes on where the last one stopped joins it sample for sample;
 // only a real edit, a span skipped or moved, gets a short fade at that side.
-function footageJoins(project) {
+// So does the edge of a take, where one recording ends and the next starts.
+function footageJoins(project, edges = []) {
   const fps = project.config.fps;
   const frame = (t) => Math.round(t * fps);
+  const takeEdge = new Set(edges.map(frame));
   const scenes = project.script.scenes;
   return new Map(scenes.map((sc, i) => {
     const before = scenes[i - 1];
     const after = scenes[i + 1];
     return [sc.id, {
-      fadeIn: !before || frame(before.attrs.to) !== frame(sc.attrs.from),
-      fadeOut: !after || frame(after.attrs.from) !== frame(sc.attrs.to),
+      fadeIn: !before || frame(before.attrs.to) !== frame(sc.attrs.from) || takeEdge.has(frame(sc.attrs.from)),
+      fadeOut: !after || frame(after.attrs.from) !== frame(sc.attrs.to) || takeEdge.has(frame(sc.attrs.to)),
     }];
   }));
+}
+
+// The edges of takes inside a scene's span, not at its ends.
+function seamsIn(footage, scene, fps) {
+  const f0 = Math.round(scene.attrs.from * fps);
+  const f1 = Math.round(scene.attrs.to * fps);
+  return (footage.edges ?? []).filter((e) => Math.round(e * fps) > f0 && Math.round(e * fps) < f1);
 }
 
 // How long the fade at a real edit is: short enough to keep a word whole, long
@@ -876,6 +889,15 @@ async function footageScene(project, scene, hash, footage, join, key) {
   for (let k = 0; k < fade && k < samples.length; k++) {
     if (join.fadeIn) samples[k] *= k / fade;
     if (join.fadeOut) samples[samples.length - 1 - k] *= k / fade;
+  }
+  // A take's edge inside the span, which check warns about: the recording
+  // changes there, so the sound fades out and in around it, as at a cut.
+  for (const seam of seamsIn(footage, scene, fps)) {
+    const at = ((Math.round(seam * fps) - f0) * sr) / fps;
+    for (let k = 0; k < fade; k++) {
+      if (at - 1 - k >= 0) samples[at - 1 - k] *= k / fade;
+      if (at + k < samples.length) samples[at + k] *= k / fade;
+    }
   }
   const start = f0 / fps;
   const duration = (f1 - f0) / fps;
@@ -906,11 +928,16 @@ async function footageScene(project, scene, hash, footage, join, key) {
       before: gridBefore(w, i > 0 ? all[i - 1].end : 0),
       after: gridAfter(w, i < all.length - 1 ? all[i + 1].start : Infinity),
     }));
+  // Where the span runs from one take into the next, for check.
+  const seams = seamsIn(footage, scene, fps).map((at) => {
+    const k = footage.takes.findIndex((t) => Math.abs(t.from - at) < 0.5 / fps);
+    return { at: round(at), take: k + 1, takes: footage.takes.length, before: footage.takes[k - 1].file, after: footage.takes[k].file };
+  });
   const files = voicePaths(project, scene.id);
   writeWav(files.wav, samples, sr);
   const info = {
     hash, speech: speechHash(scene, null, config, key), check: CHECK, id: scene.id, duration: round(duration),
-    footage: { from: round(start), to: round(f1 / fps), frames: f1 - f0, ...(edges.length ? { edges } : {}) },
+    footage: { from: round(start), to: round(f1 / fps), frames: f1 - f0, ...(edges.length ? { edges } : {}), ...(seams.length ? { seams } : {}) },
     words: units.map((u, i) => ({ text: u.display, spoken: u.spoken, start: round(aligned.words[i].start), end: round(aligned.words[i].end), matched: aligned.words[i].matched, ...(aligned.words[i].estimated ? { estimated: true } : {}) })),
     marks: Object.fromEntries(Object.entries(resolveMarks(scene.units, wordTimes)).map(([k, v]) => [k, round(v)])),
     chunks: units.length ? [{ start: 0, end: round(duration), text: scene.spoken }] : [],

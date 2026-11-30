@@ -15,7 +15,7 @@ import { ffmpeg, probe } from '../src/ffmpeg.js';
 import { loadProject } from '../src/project.js';
 import { synthesize } from '../src/voice.js';
 import { render } from '../src/render.js';
-import { footageInfo, makeWorkingCopy } from '../src/footage.js';
+import { footageInfo, makeWorkingCopy, createFootageProject } from '../src/footage.js';
 import { readWav } from '../src/wav.js';
 
 let chrome;
@@ -200,3 +200,52 @@ for (const c of [{ delay: 0, from: 1, to: 5, expected: [0.2, 1.2, 2.4, 3.4] }, {
     seen.forEach((x, i) => assert.ok(Math.abs(x - delay - heard[i]) <= 1 / 30 + 0.002, `flash ${x.toFixed(3)} s and beep ${heard[i].toFixed(3)} s are not ${delay} s apart, within a frame`));
   });
 }
+
+// Three takes joined: 25 fps, then 30 fps at another size with its sound
+// ending early, then 4:3 on black. The edit takes them out of order, and one
+// scene runs from the first take into the second. Every flash must come with
+// its beep where its span puts it.
+test('a footage project of takes keeps each flash with its beep across the edges of takes, a reorder and a scene over an edge', { skip, timeout: 300000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'explainroo-footage-takes-'));
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'explainroo-footage-cache-'));
+  const before = process.env.EXPLAINROO_CACHE;
+  process.env.EXPLAINROO_CACHE = cache;
+  t.after(() => {
+    if (before === undefined) delete process.env.EXPLAINROO_CACHE;
+    else process.env.EXPLAINROO_CACHE = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(cache, { recursive: true, force: true });
+  });
+  const a = path.join(dir, 'a.mp4');
+  const b = path.join(dir, 'b.mov');
+  const c = path.join(dir, 'c.mp4');
+  await flashAndBeep(a, 25, 0, 3);
+  const full = path.join(dir, 'b-full.mp4');
+  await flashAndBeep(full, 30, 0, 3);
+  await ffmpeg(['-loglevel', 'error', '-y', '-i', full, '-vf', 'scale=480:270', '-af', 'atrim=end=2.5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', b]);
+  const wide = path.join(dir, 'c-wide.mp4');
+  await flashAndBeep(wide, 30, 0, 3);
+  await ffmpeg(['-loglevel', 'error', '-y', '-i', wide, '-vf', 'scale=320:240', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'copy', c]);
+  const target = path.join(dir, 'takes');
+  await createFootageProject(target, [a, b, c], { transcribe: async () => ({ text: 'Hi.', words: [{ text: 'Hi.', start: 0.1, end: 0.3 }] }) });
+  const copy = (await probe(path.join(target, 'assets/footage.mov'))).streams;
+  assert.equal(Number(copy.find((x) => x.codec_type === 'video').nb_frames), 225);
+  fs.writeFileSync(path.join(target, 'video.json'), JSON.stringify({ size: '320x180', fps: 25, footage: 'assets/footage.mov', music: false, sfx: false, captions: false, watermark: false, motionBlur: false, transition: 'cut', camera: 'still', defaults: '0.7' }));
+  // Take a: 0.2 to 3.0. Take c: 6.0 to 7.6. Take b: 3.0 to 5.6. Then 2.6 to 3.6, over the edge of a and b.
+  fs.writeFileSync(path.join(target, 'script.md'), '# Takes\n\n## a {from=0.2 to=3.0}\n\n## b {from=6.0 to=7.6}\n\n## c {from=3.0 to=5.6}\n\n## d {from=2.6 to=3.6}\n');
+  fs.writeFileSync(path.join(target, 'scenes.js'), 'export default {};\n');
+  const project = loadProject(target);
+  const voices = await synthesize(project, { transcribe: async () => ({ text: '', words: [] }) });
+  assert.deepEqual(voices.d.footage.seams, [{ at: 3, take: 2, takes: 3, before: 'a.mp4', after: 'b.mov' }]);
+  const r = await render(project, { workers: 2 });
+  const video = r.file ?? path.join(target, 'out/video.mp4');
+  const seen = await flashes(video, 25);
+  const heard = await beeps(video);
+  // a: 0.4, 1.2, 2.2 at 0.2, 1.0, 2.0. b (take c from 6.0): 6.4, 7.2 at 3.2, 4.0.
+  // c (take b from 3.0, at 4.4): 3.4, 4.2, 5.2 at 4.8, 5.6, 6.6. d (at 7.0): 3.4 at 7.8.
+  const expected = [0.2, 1.0, 2.0, 3.2, 4.0, 4.8, 5.6, 6.6, 7.8];
+  assert.equal(seen.length, expected.length, `flashes at ${seen}`);
+  seen.forEach((x, i) => assert.ok(Math.abs(x - expected[i]) <= 1 / 25 + 0.002, `flash ${i + 1} at ${x.toFixed(3)} s, where its span puts it at ${expected[i]} s`));
+  assert.equal(heard.length, expected.length, `beeps at ${heard}`);
+  seen.forEach((x, i) => assert.ok(Math.abs(x - heard[i]) <= 1 / 25 + 0.002, `flash ${x.toFixed(3)} s and beep ${heard[i].toFixed(3)} s are not together, within a frame`));
+});

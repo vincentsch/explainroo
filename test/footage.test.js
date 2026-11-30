@@ -246,3 +246,88 @@ test('a short from a stretch of a footage project reuses its words, cuts its lon
   const [a, b] = script.scenes.map((x) => [x.attrs.from, x.attrs.to]);
   assert.ok(Math.abs(a[1] - (5.1 + 0.25 + 0.25 - 4)) < 0.04 && Math.abs(b[0] - (7.5 - 0.25 - 4)) < 0.04, `spans ${JSON.stringify([a, b])}`);
 });
+
+// Several takes: three recordings joined, the second starting at 6 s, the third at 10 s.
+const TAKES = [{ file: 'a.mp4', from: 0, to: 6 }, { file: 'b.mov', from: 6, to: 10 }, { file: 'c.mp4', from: 10, to: 14 }];
+
+test('the passages of takes never run from one take into the next, and script.md says where each take starts', () => {
+  const said = [
+    { text: 'One', start: 4.9, end: 5.1 }, { text: 'two', start: 5.2, end: 5.4 }, { text: 'three', start: 5.5, end: 5.8 },
+    // A word that starts 80 ms before its take ends is that take's.
+    { text: 'four.', start: 5.92, end: 6 },
+    { text: 'Five', start: 6.3, end: 6.6 }, { text: 'six.', start: 6.7, end: 7 },
+  ];
+  const passages = footagePassages(said, 14, 25, { takes: TAKES });
+  assert.deepEqual(passages.map((p) => [p.take, p.from, p.to]), [[0, 4.64, 6], [1, 6.04, 7.6]]);
+  assert.equal(passages[0].text, 'One two three four.');
+  for (const p of passages) assert.ok(p.from >= TAKES[p.take].from && p.to <= TAKES[p.take].to, JSON.stringify(p));
+  const script = footageScript(said, 14, 25, 'Takes', { takes: TAKES });
+  assert.match(script, /> take 1 of 3: a\.mp4, from 0\.000 s\n\n## s01 /);
+  assert.match(script, /> take 2 of 3: b\.mov, from 6\.000 s\n\n## s02 /);
+  assert.match(script, /> take 3 of 3: c\.mp4, 10\.000 to 14\.000 s: no words were heard in it/);
+  // One recording, as before: no notes.
+  assert.doesNotMatch(footageScript(said, 14, 25, 'Talk'), /take/);
+});
+
+test('the times of the words of takes are repaired within each take', async () => {
+  const { repairedWords } = await import('../src/footage.js');
+  // Two words of take 1 tied at 0.7 s, take 2 from 1.0 s with its first word at 1.5 s.
+  const said = [{ text: 'Hi', start: 0.2, end: 0.4 }, { text: 'you', start: 0.7, end: 0.7 }, { text: 'all.', start: 0.7, end: 0.7 }, { text: 'Next', start: 1.5, end: 1.8, first: true }];
+  const fixed = repairedWords(said, [1]);
+  assert.ok(fixed.slice(0, 3).every((w) => w.end <= 1), JSON.stringify(fixed));
+  assert.equal(fixed[3].start, 1.5);
+  // Parts of a number are joined within a take, never across its edge.
+  const parts = repairedWords([{ text: 'It', start: 0.2, end: 0.4 }, { text: 'was', start: 0.5, end: 0.9 }, { text: '.5', start: 1.1, end: 1.3 }], [1]);
+  assert.deepEqual(parts.map((w) => w.text), ['It', 'was', '.5']);
+});
+
+test('pieces for the speech model end at the edges of takes', () => {
+  assert.deepEqual(pieceEnds([], 70, 25, null, 40), [65, 70]);
+  assert.deepEqual(pieceEnds([], 50, 25, null, 40), [50]);
+});
+
+test('init with several takes joins them on one clock, to the frame and the sample, and a short of it keeps its takes', { timeout: 180000 }, async (t) => {
+  const dir = temp(t);
+  const make = async (name, spec, seconds, soundSeconds = seconds) => {
+    const file = path.join(dir, name);
+    await ffmpeg(['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `${spec}:d=${seconds}`, '-f', 'lavfi', '-i', `sine=f=300:d=${soundSeconds}:sample_rate=44100`,
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', file]);
+    return file;
+  };
+  // 25 fps, then 30 fps and twice the size with its sound ending early, then 4:3.
+  const a = await make('a.mp4', 'color=gray:s=320x180:r=25', 3);
+  const b = await make('b.mov', 'color=gray:s=640x360:r=30', 2, 1.5);
+  const c = await make('c.mp4', 'color=gray:s=320x240:r=30', 2);
+  const pieces = [];
+  const transcribe = async (samples) => {
+    pieces.push(samples.length / 16000);
+    return { text: 'Hello.', words: [{ text: 'Hello.', start: 0.2, end: 0.6 }] };
+  };
+  const target = path.join(dir, 'takes');
+  const r = await createFootageProject(target, [a, b, c], { transcribe });
+  assert.deepEqual(r.takes, [{ file: 'a.mp4', from: 0, to: 3 }, { file: 'b.mov', from: 3, to: 5 }, { file: 'c.mp4', from: 5, to: 7 }]);
+  assert.equal(r.config.fps, 25);
+  // A piece for each take, and a scene in each.
+  assert.deepEqual(pieces.map((x) => Math.round(x * 100) / 100), [3, 2, 2]);
+  const script = fs.readFileSync(path.join(target, 'script.md'), 'utf8');
+  assert.equal((script.match(/^## /gm) || []).length, 3);
+  assert.match(script, /> take 2 of 3: b\.mov, from 3\.000 s/);
+  assert.ok(r.takeNotes.some((n) => /c\.mp4 is 320x240, another shape than the first, so it sits in the middle on black/.test(n)), r.takeNotes.join('\n'));
+  // Exactly 175 frames, and 1920 samples a frame.
+  const streams = (await probe(path.join(target, 'assets/footage.mov'))).streams;
+  const v = streams.find((x) => x.codec_type === 'video');
+  const s = streams.find((x) => x.codec_type === 'audio');
+  assert.deepEqual([v.width, v.height, Number(v.nb_frames)], [320, 180, 175]);
+  assert.equal(Number(s.duration_ts ?? Math.round(Number(s.duration) * 48000)), 175 * 1920);
+  const kept = JSON.parse(fs.readFileSync(path.join(target, 'assets/footage.takes.json'), 'utf8'));
+  assert.equal(kept.takes.length, 3);
+  // A short from 2 to 6 s keeps the three takes in it, from its own start, and hears nothing again.
+  const short = await createFootageProject(path.join(dir, 'short'), target, { from: 2, to: 6, transcribe });
+  assert.equal(pieces.length, 3);
+  assert.deepEqual(short.takes, [{ file: 'a.mp4', from: 0, to: 1 }, { file: 'b.mov', from: 1, to: 3 }, { file: 'c.mp4', from: 3, to: 4 }]);
+  // A tall take among wide ones, and a stretch of takes, are refused before anything is made.
+  const tall = await make('tall.mp4', 'color=gray:s=180x320:r=30', 1);
+  await assert.rejects(createFootageProject(path.join(dir, 'mixed'), [a, tall], { transcribe }), /tall\.mp4 is tall and a\.mp4 is wide/);
+  await assert.rejects(createFootageProject(path.join(dir, 'cut'), [a, b], { from: 1, to: 2, transcribe }), /--from and --to cut a stretch of one recording/);
+  assert.ok(!fs.existsSync(path.join(dir, 'mixed', 'assets', 'footage.mov')));
+});
