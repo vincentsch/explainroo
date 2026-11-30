@@ -56,7 +56,7 @@ rest of the file keeps its order.
 | `images` | none | `{ "model": "best" or "cheap", "style": "..." }` |
 | `clipBudget` | none | the most all AI clips of the project may cost together, in US dollars, like `0.40`. `clip` stops before a clip that would go over it; see `explainroo docs clips` |
 | `heard` | none | forms the speech check accepts for a word, like `{ "regex101": ["reg x 101"] }`; see `explainroo docs writing` |
-| `brand` | none | colors, fonts and logo for `s.ui`; its `accent` also colors the spoken word in captions. With `"defaults": "0.6"`, `accent` also colors the `*starred*` words of `s.title` and `s.text`, made lighter or darker when it is hard to read, with a hint from `check`. With it, `background` is the background of every scene; see `explainroo docs product-demos` |
+| `brand` | none | colors, fonts and logo for `s.ui`; its `accent` also colors the spoken word in captions. In a scene, `'accent'` stays the look's color, so write the brand's as it is, like `bg: '#e8a24a'`. With `"defaults": "0.6"`, `accent` also colors the `*starred*` words of `s.title` and `s.text`, made lighter or darker when it is hard to read, with a hint from `check`. With it, `background` is the background of every scene; see `explainroo docs product-demos` |
 | `fonts` | none | the video's own font files, see `explainroo docs product-demos` |
 | `defaults` | none | `"0.7"` gives the project the defaults of explainroo 0.7, which include those of 0.6 and 0.5, see below. `init` writes it |
 

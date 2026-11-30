@@ -14,7 +14,8 @@ file back, `explainroo docs cut` is quicker.
 explainroo init videos/<name> --footage talk.mp4 --title "How we ship"
 ```
 
-`init` takes an MP4, MOV, WebM, M4V or MKV file with sound. It makes a
+`init` takes an MP4, MOV, WebM, M4V or MKV file with sound, or several, the
+takes (see "Several takes"). It makes a
 working copy in `assets/footage.mov`, at 24, 25, 30, 50 or 60 frames a
 second, whichever is nearest, and at most 1920 pixels on its long side. The
 original isn't changed or needed again. Then the speech model listens to it,
@@ -92,6 +93,33 @@ A good edit:
 - **Ends on the point.** Cut "that's it, bye" and the outro unless the user
   wants them.
 
+## Several takes
+
+People often film more than once: the opening again, the main part, one more
+thought. Give `init` all the takes, in their order:
+
+```bash
+explainroo init videos/<name> --footage IMG_0411.mp4 IMG_0412.mp4 IMG_0413.mov
+```
+
+They become one working copy, one take after the other, at the frame rate
+and size of the first. `init` lists each take with its seconds in the working
+copy, and `script.md` has a note where each one starts, like
+`> take 2 of 3: IMG_0412.mp4, from 5.200 s`. Each take's sound is leveled on
+its own, so a quiet take is as loud as the rest. All the takes are wide, or
+all tall. A take of another shape sits in the middle on black, and `init`
+says so.
+
+- Read the whole of `script.md` first. When a line is said twice, keep the
+  last whole try and delete the others, false starts above all.
+- Order the scenes by the story, not by when they were filmed.
+- A cut between two takes filmed from the same spot jumps. Punch in on the
+  scene after it, like `s.footage({ zoom: 1.2 })`, or lay B-roll over the cut.
+- A scene never runs from one take into the next. `check` warns when one
+  does, and says where to end it.
+- A clip without speech, like a shot of the product, is B-roll, not a take
+  (see "B-roll").
+
 ## Graphics on the words
 
 A scene without a function in `scenes.js` shows its span over the whole
@@ -102,7 +130,9 @@ what goes on top, each on its own cue, like any other scene.
 
 - `zoom` (1 to 8) and `focus` (`[x, y]` from 0 to 1, the point to keep in
   view): a punch-in, like `{ zoom: 1.3, focus: [0.5, 0.35] }` for a face in
-  the upper middle. A punch-in on the scene after a cut hides the jump.
+  the upper middle. A punch-in on the scene after a cut hides the jump. A
+  long take gets life from a slow push-in:
+  `zoom: s.keys([{ at: 0, v: 1 }, { at: s.dur, v: 1.08, ease: 'linear' }])`.
 - `fit`: `'cover'` (the default) fills the frame or box and crops,
   `'contain'` shows all of the recording.
 - `x`, `y`, `w`, `h`: the recording in a box, like beside a chart. It then
@@ -181,6 +211,25 @@ s08(s) {
 To bring the speaker back in the same scene, draw a second
 `s.footage({ at: 'word' })` after the drawings, and give the drawings
 `out` on that word.
+
+### B-roll
+
+B-roll is footage without speech that shows what the words say: the
+product, the place, the work. Copy the user's clips into `assets/broll/`, and
+lay one over the voice for a few seconds:
+
+```js
+s04(s) {
+  s.footage();
+  s.clip('assets/broll/workshop.mp4', { full: true, at: 'workshop', out: 'today', enter: 'none', exit: 'none' });
+},
+```
+
+The recording goes on talking under it. A clip is silent unless it has a
+`volume`, and it holds its last frame when it is shorter than its time, which
+`check` warns about, so pick a longer part with `from` or use `speed: 'fit'`.
+Graphics drawn after it sit on top. Keep B-roll off the opening seconds,
+where the face wins trust, and come back to the speaker for the point.
 
 ### The speaker beside a chart
 
