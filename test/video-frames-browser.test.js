@@ -34,6 +34,40 @@ test('times of a video file are seconds, kept inside the video', () => {
   assert.throws(() => videoTimes(['intro@2'], 4, 25, 'talk.mp4'), /"intro@2" isn't a time in seconds\. talk\.mp4 is a video file without scenes, so give times in seconds, like 3 or 12\.5\./);
 });
 
+test('still and sheet stop at the picture when a recording has a longer audio track', { timeout: 240000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'explainroo-video-frames-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const video = path.join(dir, 'talk.mp4');
+  await ffmpeg(['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:r=25:d=2',
+    '-f', 'lavfi', '-i', 'sine=f=440:d=5', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-c:a', 'aac', video]);
+
+  await t.test('still clamps later timestamps to the last picture', async () => {
+    const result = await cli(['still', video, '4', '--json']);
+    assert.equal(result.code, 0, result.text);
+    const [still] = JSON.parse(result.stdout).stills;
+    assert.equal(still.time, 1.94);
+    assert.equal(colorAt(still.file, 160, 90), 'blue');
+  });
+
+  await t.test('sheet samples only seconds with a picture', { skip }, async () => {
+    const result = await cli(['sheet', video, '--every', '1', '--json']);
+    assert.equal(result.code, 0, result.text);
+    assert.equal(JSON.parse(result.stdout).frames, 2);
+  });
+
+  await t.test('still counts a delayed picture start when finding its end', async () => {
+    const delayed = path.join(dir, 'delayed.mp4');
+    await ffmpeg(['-loglevel', 'error', '-itsoffset', '0.5', '-i', video, '-i', video,
+      '-map', '0:v', '-map', '1:a', '-c', 'copy', delayed]);
+
+    const result = await cli(['still', delayed, '4', '--json']);
+    assert.equal(result.code, 0, result.text);
+    const [still] = JSON.parse(result.stdout).stills;
+    assert.equal(still.time, 2.44);
+    assert.equal(colorAt(still.file, 160, 90), 'blue');
+  });
+});
+
 test('still and sheet take a video file that is not a project', { skip, timeout: 240000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'explainroo-video-frames-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

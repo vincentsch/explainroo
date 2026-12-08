@@ -110,4 +110,5 @@ explainroo check talk.mp4 --script script.txt
 without times the start, the middle and the end. `sheet talk.mp4` writes
 `talk.sheet.jpg`, a frame every few seconds with its time under it. It takes
 `--every`, `--times 3,12.5`, which writes `talk.sheet-times.jpg`, `--cols` and
-`--large`.
+`--large`. If the video reports when its picture ends, both commands use that
+time even when the sound keeps going.
