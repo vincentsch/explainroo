@@ -24,7 +24,12 @@ async function pictureInfo(file) {
   if (!v) throw new ProjectError(`${path.basename(file)} has no picture to look at`);
   const [n, d] = String(v.avg_frame_rate ?? '').split('/').map(Number);
   const fps = d ? n / d : 30;
-  return { ...shownSize(v), duration: Number(info.format.duration) || Number(v.duration), fps: fps > 0 && fps <= 240 ? fps : 30 };
+  const streamDuration = Number(v.duration);
+  const streamStart = Number(v.start_time);
+  // Seek times start at the container's start, even if the picture starts later.
+  const offset = Number.isFinite(streamStart) ? streamStart - (Number(info.format.start_time) || 0) : 0;
+  const duration = streamDuration > 0 ? offset + streamDuration : Number(info.format.duration);
+  return { ...shownSize(v), duration, fps: fps > 0 && fps <= 240 ? fps : 30 };
 }
 
 // Times in seconds, kept inside the video.
